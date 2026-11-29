@@ -130,6 +130,7 @@ private:
     ElfW(Addr) getSymbOffset(std::string_view name, uint32_t gnu_hash) const;
 
     // Lazily initializes the map for linear symbol lookups from the .symtab section.
+    void ensureDebugDataInitialized() const;
     void ensureLinearMapInitialized() const;
 
     // Calculates the standard ELF hash for a symbol name.
@@ -180,6 +181,7 @@ private:
 
     // Contiguous, name-sorted index avoids per-symbol tree nodes and pointer chasing.
     mutable std::vector<SymbolEntry> symtabs_;
+    mutable std::once_flag debugdata_once_;
     mutable std::once_flag symtabs_once_;
 };
 
