@@ -203,7 +203,7 @@ void ElfImage::parseHeaders(ElfW(Ehdr) * header) {
     }
 }
 
-bool ElfImage::decompressGnuDebugData() {
+bool ElfImage::decompressGnuDebugData() const {
     ElfW(Shdr) *section_headers = PtrOffset<ElfW(Shdr) *>(header_, header_->e_shoff);
     const char *section_str_table =
         PtrOffset<const char *>(header_, section_headers[header_->e_shstrndx].sh_offset);
@@ -261,6 +261,29 @@ bool ElfImage::decompressGnuDebugData() {
     }
 }
 
+void ElfImage::parseDebugDataHeaders() const {
+    if (!header_debugdata_) return;
+
+    ElfW(Shdr) *section_headers =
+        PtrOffset<ElfW(Shdr) *>(header_debugdata_, header_debugdata_->e_shoff);
+    const char *section_str_table =
+        PtrOffset<const char *>(header_debugdata_,
+                                section_headers[header_debugdata_->e_shstrndx].sh_offset);
+
+    for (int i = 0; i < header_debugdata_->e_shnum; ++i) {
+        ElfW(Shdr) *section = &section_headers[i];
+        const char *name = section_str_table + section->sh_name;
+        if (section->sh_type == SHT_SYMTAB && strcmp(name, ".symtab") == 0) {
+            symtab_start_ =
+                PtrOffset<ElfW(Sym) *>(header_debugdata_, section->sh_offset);
+            symtab_count_ = section->sh_size / section->sh_entsize;
+        } else if (section->sh_type == SHT_STRTAB && strcmp(name, ".strtab") == 0) {
+            symtab_str_start_ =
+                PtrOffset<const char *>(header_debugdata_, section->sh_offset);
+        }
+    }
+}
+
 ElfW(Addr) ElfImage::getSymbOffset(std::string_view name, uint32_t gnu_hash) const {
     if (auto offset = gnuLookup(name, gnu_hash); offset > 0) {
         return offset;
@@ -314,10 +337,9 @@ ElfW(Addr) ElfImage::elfLookup(std::string_view name, uint32_t hash) const {
 
 void ElfImage::ensureDebugDataInitialized() const {
     std::call_once(debugdata_once_, [this] {
-        auto *self = const_cast<ElfImage *>(this);
-        if (self->decompressGnuDebugData()) {
-            self->header_debugdata_ = PtrOffset<ElfW(Ehdr) *>(self->elf_debugdata_.data(), 0);
-            self->parseHeaders(self->header_debugdata_);
+        if (decompressGnuDebugData()) {
+            header_debugdata_ = PtrOffset<ElfW(Ehdr) *>(elf_debugdata_.data(), 0);
+            parseDebugDataHeaders();
         }
     });
 }
