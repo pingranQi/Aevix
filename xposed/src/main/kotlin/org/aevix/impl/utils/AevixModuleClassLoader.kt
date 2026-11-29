@@ -30,6 +30,7 @@ class AevixModuleClassLoader : ByteBufferDexClassLoader {
     private val blockLegacyApi: Boolean
     private val nativeLibraryDirs = mutableListOf<File>()
     private val libraryLookupCache = ConcurrentHashMap<String, String>()
+    private val missingLibraryCache = ConcurrentHashMap.newKeySet<String>()
     private val storedNativeEntries = ConcurrentHashMap<String, Set<String>>()
     private val resourceHandler by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         AevixURLStreamHandler(apkPath)
@@ -104,7 +105,17 @@ class AevixModuleClassLoader : ByteBufferDexClassLoader {
 
     override fun findLibrary(libraryName: String): String? {
         libraryLookupCache[libraryName]?.let { return it }
-        val resolved = resolveLibrary(libraryName) ?: return null
+        if (libraryName in missingLibraryCache) return null
+
+        val resolved = resolveLibrary(libraryName)
+        if (resolved == null) {
+            // A module can ask for arbitrary names; bound negative entries independently of the
+            // positive cache so repeated misses are cheap without allowing unbounded growth.
+            if (missingLibraryCache.size < MAX_MISSING_LIBRARY_CACHE_ENTRIES) {
+                missingLibraryCache.add(libraryName)
+            }
+            return null
+        }
         return libraryLookupCache.putIfAbsent(libraryName, resolved) ?: resolved
     }
 
@@ -170,6 +181,7 @@ class AevixModuleClassLoader : ByteBufferDexClassLoader {
     companion object {
         private const val TAG = "AevixModuleClassLoader"
         private const val ZIP_SEPARATOR = "!/"
+        private const val MAX_MISSING_LIBRARY_CACHE_ENTRIES = 128
 
         /**
          * What the legacy API is called *here*, which is not what it is called in source: the
