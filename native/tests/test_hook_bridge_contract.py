@@ -54,3 +54,6 @@ assert "using CallbackList = std::vector<CallbackEntry>;" in source
 assert "callbacks.push_back({priority, global_callback});" in source
 assert "if (!hook_item->callbacks_sorted)" in source
 assert source.count("std::stable_sort(") >= 2
+# Replacing at a new priority moves the callback to the end of that priority group, matching
+# multimap insertion semantics; stable_sort then preserves equal-priority registration order.
+assert "callbacks.erase(i);\n            callbacks.push_back({newPriority, replacement});" in source
