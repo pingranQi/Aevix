@@ -207,6 +207,13 @@ class DaemonClient(private val serviceState: StateFlow<IManagerService?>) {
             ?: throw IllegalArgumentException("$packageName has no scope to read")
     }
 
+    /** Reads the configured scopes for several modules in one Binder transaction. */
+    suspend fun getModuleScopes(
+        packageNames: List<String>
+    ): Result<List<org.aevix.ipc.ModuleScopeEntry>> = runIpc {
+        it.getModuleScopes(packageNames)
+    }
+
     suspend fun isStatusNotificationEnabled(): Result<Boolean> = runIpc {
         it.isStatusNotificationEnabled
     }
