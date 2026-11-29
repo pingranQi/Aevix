@@ -4,6 +4,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -325,12 +327,22 @@ class MatrixRenderer : AmbienceRenderer {
         val measurer = textMeasurer ?: return
         if (sized.width < 1f) return
 
-        // The simulation works in pixels; text is specified in sp, so the conversion goes
-        // through the draw scope's own density rather than a guess.
-        val style = TextStyle(fontFamily = FontFamily.Monospace)
         val cell = cell()
         val glyphSize = cell * GLYPH_HEIGHT
         if (glyphSize < 2f) return
+
+        // TextMeasurer.drawText measures every glyph on every frame. The rain changes only each
+        // glyph's tint and position between frames, so retain the layout for each visible character
+        // at the current size and apply alpha at draw time instead.
+        if (cachedMeasurer !== measurer || cachedGlyphSize != glyphSize) {
+            cachedMeasurer = measurer
+            cachedGlyphSize = glyphSize
+            glyphLayouts.clear()
+        }
+        val glyphStyle = TextStyle(
+            fontFamily = FontFamily.Monospace,
+            fontSize = glyphSize.toSp(),
+        )
 
         columns.forEach { column ->
             val x = screenX(column, size)
@@ -341,23 +353,23 @@ class MatrixRenderer : AmbienceRenderer {
                 if (y < -cell || y > size.height + cell) continue
 
                 val fade = 1f - i / (column.length + 1f)
-                // Weight varies brightness only, so columns differ from one another without the
-                // field pretending to a depth it cannot show.
                 val weightAlpha = (column.weight / 1.3f).coerceIn(0.25f, 1f)
                 val alpha = (if (i == 0) 0.50f else 0.26f * fade * fade) * weightAlpha
                 if (alpha < 0.005f) continue
 
+                val glyph = column.glyphs.getOrElse(i) { ' ' }
+                val layout = glyphLayouts.getOrPut(glyph) {
+                    measurer.measure(AnnotatedString(glyph.toString()), style = glyphStyle)
+                }
                 drawText(
-                    textMeasurer = measurer,
-                    text = column.glyphs.getOrElse(i) { ' ' }.toString(),
-                    style =
-                        style.copy(color = tint.copy(alpha = alpha), fontSize = glyphSize.toSp()),
+                    textLayoutResult = layout,
                     topLeft = Offset(x, y),
+                    color = tint.copy(alpha = alpha),
                 )
             }
         }
 
-        // The glyph lifted out of the rain, held under the finger.
+        // The glyph lifted out of the rain.
         val held = heldAt
         val glyph = heldGlyph
         if (held != null && glyph != null) {
@@ -365,11 +377,10 @@ class MatrixRenderer : AmbienceRenderer {
             drawText(
                 textMeasurer = measurer,
                 text = glyph.toString(),
-                style =
-                    style.copy(
-                        color = tint.copy(alpha = 0.85f),
-                        fontSize = (glyphSize * 2.1f * pulse).toSp(),
-                    ),
+                style = glyphStyle.copy(
+                    color = tint.copy(alpha = 0.85f),
+                    fontSize = (glyphSize * 2.1f * pulse).toSp(),
+                ),
                 topLeft = Offset(held.x - glyphSize * 0.6f, held.y - glyphSize * 1.5f),
             )
         }
@@ -382,6 +393,10 @@ class MatrixRenderer : AmbienceRenderer {
      * factory signature.
      */
     var textMeasurer: TextMeasurer? = null
+
+    private var cachedMeasurer: TextMeasurer? = null
+    private var cachedGlyphSize = Float.NaN
+    private val glyphLayouts = HashMap<Char, TextLayoutResult>(96)
 
     private companion object {
         /**

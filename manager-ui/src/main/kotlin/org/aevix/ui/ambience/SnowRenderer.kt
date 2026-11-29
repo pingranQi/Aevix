@@ -33,6 +33,14 @@ class SnowRenderer : AmbienceRenderer {
         const val MIN_SCALE = 0.4f
         const val MAX_SCALE = 3f
 
+        private val ARM_ANGLES = floatArrayOf(0f, PI.toFloat() / 3f, PI.toFloat() * 2f / 3f)
+        private val ARM_COS = FloatArray(3) { cos(ARM_ANGLES[it]) }
+        private val ARM_SIN = FloatArray(3) { sin(ARM_ANGLES[it]) }
+        private val BARB_POS_COS = FloatArray(3) { cos(ARM_ANGLES[it] + 0.55f) }
+        private val BARB_POS_SIN = FloatArray(3) { sin(ARM_ANGLES[it] + 0.55f) }
+        private val BARB_NEG_COS = FloatArray(3) { cos(ARM_ANGLES[it] - 0.55f) }
+        private val BARB_NEG_SIN = FloatArray(3) { sin(ARM_ANGLES[it] - 0.55f) }
+
         /** Slow enough to read as almost-still air; fast enough to read as a squall. */
         const val MIN_SPEED = 0.2f
         const val MAX_SPEED = 5f
@@ -73,6 +81,7 @@ class SnowRenderer : AmbienceRenderer {
 
     private val shardLifeMs = 1100f
     private val growMs = 1500f
+
 
     override val isAnimating: Boolean
         // Snowfall has no rest to park on: the floor under [speed] is above zero precisely so that
@@ -245,28 +254,32 @@ class SnowRenderer : AmbienceRenderer {
     /** Three crossed arms with barbs — the smallest shape that still reads as a snowflake. */
     private fun DrawScope.drawCrystal(centre: Offset, radius: Float, color: Color, width: Float) {
         for (arm in 0 until 3) {
-            val theta = arm * PI.toFloat() / 3f
-            val dx = cos(theta) * radius
-            val dy = sin(theta) * radius
+            val dx = ARM_COS[arm] * radius
+            val dy = ARM_SIN[arm] * radius
             drawLine(
                 color = color,
                 start = Offset(centre.x - dx, centre.y - dy),
                 end = Offset(centre.x + dx, centre.y + dy),
                 strokeWidth = width,
             )
-            // A barb near each tip, angled back along the arm.
-            for (side in listOf(1f, -1f)) {
+            // A barb near each tip, angled back along the arm. Fixed loops avoid allocating
+            // temporary lists for every arm of every flake on every frame.
+            for (sideIndex in 0..1) {
+                val side = if (sideIndex == 0) 1f else -1f
                 val tip = Offset(centre.x + dx * side, centre.y + dy * side)
                 val inner = Offset(centre.x + dx * side * 0.55f, centre.y + dy * side * 0.55f)
-                for (branch in listOf(0.55f, -0.55f)) {
-                    val bTheta = theta + branch
+                for (branchIndex in 0..1) {
+                    val branchCos =
+                        if (branchIndex == 0) BARB_POS_COS[arm] else BARB_NEG_COS[arm]
+                    val branchSin =
+                        if (branchIndex == 0) BARB_POS_SIN[arm] else BARB_NEG_SIN[arm]
                     drawLine(
                         color = color,
                         start = inner,
                         end =
                             Offset(
-                                inner.x + cos(bTheta) * radius * 0.34f * side,
-                                inner.y + sin(bTheta) * radius * 0.34f * side,
+                                inner.x + branchCos * radius * 0.34f * side,
+                                inner.y + branchSin * radius * 0.34f * side,
                             ),
                         strokeWidth = width * 0.75f,
                     )
