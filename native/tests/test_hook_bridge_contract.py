@@ -48,3 +48,9 @@ assert "jobjectArray cached_snapshot = nullptr;" in source
 assert "NewLocalRef(hook_item->cached_snapshot)" in source
 assert "NewGlobalRef(res)" in source
 assert source.count("hook_item->ClearSnapshot(env);") >= 4
+
+# Compact callback storage keeps priority order stable while avoiding one tree-node allocation
+# per registered callback.
+assert "using CallbackList = std::vector<CallbackEntry>;" in source
+assert "std::upper_bound(" in source
+assert source.count("HookItem::InsertCallback(") >= 3
