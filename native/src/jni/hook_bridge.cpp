@@ -467,9 +467,13 @@ AEVIX_DEF_NATIVE_METHOD(jboolean, HookBridge, replaceCallback, jboolean useModer
         if (!replacement) return JNI_FALSE;
 
         env->DeleteGlobalRef(i->callback);
-        i->priority = newPriority;
-        i->callback = replacement;
-        hook_item->callbacks_sorted = false;
+        if (i->priority == newPriority) {
+            i->callback = replacement;
+        } else {
+            callbacks.erase(i);
+            callbacks.push_back({newPriority, replacement});
+            hook_item->callbacks_sorted = false;
+        }
         hook_item->ClearSnapshot(env);
         return JNI_TRUE;
     }
