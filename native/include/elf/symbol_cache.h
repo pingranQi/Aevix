@@ -1,5 +1,7 @@
 #pragma once
 
+#include <memory>
+
 /**
  * @file symbol_cache.h
  * @brief Provides a thread-safe, lazy-initialized cache for commonly used ElfImage objects.
@@ -26,19 +28,19 @@ public:
      * @brief Gets the cached ElfImage for the ART library (libart.so).
      * @return A const pointer to the ElfImage, or nullptr if it could not be loaded.
      */
-    static const ElfImage *GetArt();
+    static std::shared_ptr<const ElfImage> GetArt();
 
     /**
      * @brief Gets the cached ElfImage for the Binder library (libbinder.so).
      * @return A const pointer to the ElfImage, or nullptr if it could not be loaded.
      */
-    static const ElfImage *GetLibBinder();
+    static std::shared_ptr<const ElfImage> GetLibBinder();
 
     /**
      * @brief Gets the cached ElfImage for the dynamic linker.
      * @return A const pointer to the ElfImage, or nullptr if it could not be loaded.
      */
-    static const ElfImage *GetLinker();
+    static std::shared_ptr<const ElfImage> GetLinker();
 
     /**
      * @brief Clears the cache for a specific ElfImage object.
