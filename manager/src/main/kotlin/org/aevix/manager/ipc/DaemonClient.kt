@@ -18,6 +18,8 @@ import org.aevix.manager.logW
  * A Binder transaction is synchronous and the daemon on the other end can be slow, busy or gone, so
  * none of this is allowed to happen on the thread that draws.
  */
+private const val MODULE_SCOPE_BATCH_SIZE = 16
+
 class DaemonClient(private val serviceState: StateFlow<IManagerService?>) {
 
     val service: IManagerService?
@@ -207,11 +209,20 @@ class DaemonClient(private val serviceState: StateFlow<IManagerService?>) {
             ?: throw IllegalArgumentException("$packageName has no scope to read")
     }
 
-    /** Reads the configured scopes for several modules in one Binder transaction. */
+    /**
+     * Reads configured scopes in bounded Binder batches. This avoids replacing many small replies
+     * with one unbounded transaction that can exceed Binder's per-process buffer.
+     */
     suspend fun getModuleScopes(
         packageNames: List<String>
-    ): Result<List<org.aevix.ipc.ModuleScopeEntry>> = runIpc {
-        it.getModuleScopes(packageNames)
+    ): Result<List<org.aevix.ipc.ModuleScopeEntry>> {
+        val rows = mutableListOf<org.aevix.ipc.ModuleScopeEntry>()
+        for (batch in packageNames.distinct().chunked(MODULE_SCOPE_BATCH_SIZE)) {
+            val result = runIpc { it.getModuleScopes(batch.toMutableList()) }
+            result.onFailure { return Result.failure(it) }
+            rows.addAll(result.getOrThrow())
+        }
+        return Result.success(rows)
     }
 
     suspend fun isStatusNotificationEnabled(): Result<Boolean> = runIpc {
