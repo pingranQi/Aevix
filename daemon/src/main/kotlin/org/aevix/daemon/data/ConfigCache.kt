@@ -261,7 +261,9 @@ object ConfigCache {
           } else {
             runCatching {
                   packageManager?.getPackageInfoSnapshotForUsers(
-                      sortedUsers.map { it.id }, MATCH_ALL_FLAGS)
+                      sortedUsers.map { it.id },
+                      enabledRows.mapTo(mutableSetOf()) { it.packageName },
+                      MATCH_ALL_FLAGS)
                 }
                 .getOrElse {
                   Log.w(TAG, "Package enumeration failed; preserving the previous cache", it)
