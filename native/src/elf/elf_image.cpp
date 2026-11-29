@@ -324,7 +324,15 @@ void ElfImage::ensureLinearMapInitialized() const {
     // Build once: symbol resolution may be entered concurrently by injected threads. A sorted
     // contiguous index has lower lookup overhead and substantially less allocation than map nodes.
     std::call_once(symtabs_once_, [this] {
-        symtabs_.reserve(symtab_count_);
+        size_t entry_count = 0;
+        for (ElfW(Off) i = 0; i < symtab_count_; ++i) {
+            const auto &sym = symtab_start_[i];
+            const unsigned int st_type = ELF_ST_TYPE(sym.st_info);
+            if ((st_type == STT_FUNC || st_type == STT_OBJECT) && sym.st_size > 0) {
+                ++entry_count;
+            }
+        }
+        symtabs_.reserve(entry_count);
         for (ElfW(Off) i = 0; i < symtab_count_; ++i) {
             auto *sym = &symtab_start_[i];
             const unsigned int st_type = ELF_ST_TYPE(sym->st_info);
@@ -332,11 +340,13 @@ void ElfImage::ensureLinearMapInitialized() const {
                 symtabs_.push_back({symtab_str_start_ + sym->st_name, sym});
             }
         }
-        std::stable_sort(symtabs_.begin(), symtabs_.end(),
-                         [](const SymbolEntry &left, const SymbolEntry &right) {
-                             return left.name < right.name;
-                         });
-        // Keep the first symbol for a duplicate name, matching the previous map index.
+        // The symbol pointer is ordered within this one contiguous symbol table, preserving the
+        // original first-match behavior for duplicate names without stable_sort's temporary buffer.
+        std::sort(symtabs_.begin(), symtabs_.end(),
+                  [](const SymbolEntry &left, const SymbolEntry &right) {
+                      if (left.name != right.name) return left.name < right.name;
+                      return left.symbol < right.symbol;
+                  });
         const auto unique_end =
             std::unique(symtabs_.begin(), symtabs_.end(),
                         [](const SymbolEntry &left, const SymbolEntry &right) {
