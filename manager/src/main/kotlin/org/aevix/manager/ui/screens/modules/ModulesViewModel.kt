@@ -432,15 +432,20 @@ class ModulesViewModel(
                 }
 
             val collected = mutableMapOf<ModuleKey, ModuleFacts>()
-            // The daemon holds one scope per module package covering every user, so it is read
-            // once here and split per user below — the loop runs over every copy of every module,
-            // because each row needs its own answer.
-            val scopeCache = mutableMapOf<String, List<ScopeEntry>?>()
-            tabs.flatMap { it.modules }.forEach { module ->
-                val scope =
-                    scopeCache.getOrPut(module.packageName) {
-                        daemonClient.getModuleScope(module.packageName).getOrNull()
-                    }
+            // The daemon holds one scope per module package covering every user. Fetch all
+            // requested packages in one Binder transaction, then partition the returned rows.
+            val moduleRows = tabs.flatMap { it.modules }
+            val scopeCache: Map<String, List<org.aevix.ipc.ModuleScopeEntry>>? =
+                if (moduleRows.isEmpty()) {
+                    emptyMap()
+                } else {
+                    daemonClient
+                        .getModuleScopes(moduleRows.map { it.packageName }.distinct())
+                        .getOrNull()
+                        ?.groupBy { it.modulePackage }
+                }
+            moduleRows.forEach { module ->
+                val scope = scopeCache?.get(module.packageName)
                 // A module is almost always in its own scope, and its icon is already the row's
                 // leading image — counting or showing it again says nothing.
                 //
