@@ -242,6 +242,34 @@ private fun IPackageManager.getInstalledPackagesReflect(
   }
 }
 
+/**
+ * One package snapshot per user, retaining uninstalled entries so callers can distinguish
+ * "known but not installed here" from "not known to PackageManager".
+ *
+ * The hidden API performs one Binder transaction per user instead of one transaction per package.
+ */
+fun IPackageManager.getPackageInfoSnapshotForUsers(
+    userIds: List<Int>,
+    flags: Int
+): Map<Int, Map<String, PackageInfo>> {
+  val flagParam: Any =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) flags.toLong() else flags
+  val result = LinkedHashMap<Int, Map<String, PackageInfo>>(userIds.size)
+  userIds.distinct().forEach { userId ->
+    val infos =
+        getInstalledPackagesReflect(flagParam, userId)
+            ?: throw IllegalStateException("No package list for user $userId")
+    val packages = HashMap<String, PackageInfo>(infos.size)
+    infos.forEach { pkg ->
+      val info = pkg.applicationInfo ?: return@forEach
+      if (info.uid / PER_USER_RANGE != userId) return@forEach
+      packages[pkg.packageName] = pkg
+    }
+    result[userId] = packages
+  }
+  return result
+}
+
 fun IPackageManager.getInstalledPackagesFromAllUsers(
     flags: Int,
     filterNoProcess: Boolean
