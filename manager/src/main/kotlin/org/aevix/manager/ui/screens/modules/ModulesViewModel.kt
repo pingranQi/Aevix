@@ -193,7 +193,12 @@ class ModulesViewModel(
                     tab.copy(
                         modules =
                             tab.modules
-                                .map { it.copy(isEnabled = it.packageName in enabled) }
+                                .asSequence()
+                                .map { module ->
+                                    val isEnabled = module.packageName in enabled
+                                    if (module.isEnabled == isEnabled) module
+                                    else module.copy(isEnabled = isEnabled)
+                                }
                                 .filter { module ->
                                     val matchesQuery =
                                         query.isBlank() ||
@@ -208,6 +213,7 @@ class ModulesViewModel(
                                     matchesQuery && matchesFilter
                                 }
                                 .sortedWith(comparatorFor(sort))
+                                .toList()
                     )
                 }
             }
