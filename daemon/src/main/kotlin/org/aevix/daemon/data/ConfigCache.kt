@@ -247,6 +247,7 @@ object ConfigCache {
       // User enumeration is one Binder round trip per rebuild, not one per enabled module. The
       // snapshot is immutable for this rebuild and is also the boundary for per-user module state.
       val users = if (enabledRows.isEmpty()) emptyList() else userManager?.getRealUsers() ?: emptyList()
+      val sortedUsers = users.sortedBy { it.id }
       if (enabledRows.isNotEmpty() && users.isEmpty()) {
         Log.w(TAG, "No users available; skipping this rebuild rather than assuming nothing exists")
         return false
@@ -283,14 +284,16 @@ object ConfigCache {
         // A holder wins the ApplicationInfo, so the data directory the module is handed is one
         // that exists; the lowest user id among them, so it stays put as other users come and go.
         var anyPkgInfo: android.content.pm.PackageInfo? = null
-        for (user in users.sortedBy { it.id }) {
+        val holders = mutableSetOf<Int>()
+        for (user in sortedUsers) {
           val info = packageManager?.getPackageInfoCompat(pkgName, MATCH_ALL_FLAGS, user.id)
           if (info?.applicationInfo == null) continue
           if (anyPkgInfo == null) anyPkgInfo = info
           if (packageManager?.isPackageAvailable(pkgName, user.id, true) != true) continue
-          moduleUsers[pkgName] = moduleUsers[pkgName].orEmpty() + user.id
+          holders.add(user.id)
           if (pkgInfo == null) pkgInfo = info
         }
+        if (holders.isNotEmpty()) moduleUsers[pkgName] = holders
         // Nothing held it, but something answered: still installed somewhere as far as the package
         // manager is concerned, so it is not obsolete and must not have its configuration deleted.
         if (pkgInfo == null) pkgInfo = anyPkgInfo
