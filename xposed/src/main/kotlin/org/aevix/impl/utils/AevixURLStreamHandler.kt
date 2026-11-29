@@ -15,41 +15,42 @@ import java.util.zip.ZipEntry
 import sun.net.www.protocol.jar.Handler
 
 /**
- * Custom URLStreamHandler for loading resources directly from the module's APK. Optimized to handle
- * internal JAR/ZIP entries without extracting them to the filesystem.
+ * APK resource handler. The archive index is built once; each opened connection owns
+ * its JarFile and closes it with the resource stream.
  */
-internal class AevixURLStreamHandler(jarFileName: String) : Handler() {
-    private val fileUri: String = File(jarFileName).toURI().toString()
-    private val jarFile: JarFile = JarFile(jarFileName)
+internal class AevixURLStreamHandler(private val jarFileName: String) : Handler() {
+    private data class EntryMetadata(val size: Long, val method: Int)
 
-    fun getEntryUrlOrNull(entryName: String): URL? {
-        if (jarFile.getEntry(entryName) != null) {
-            return try {
-                val encodedName = Uri.encode(entryName, "/")
-                URL("jar", null, -1, "$fileUri!/$encodedName", this)
-            } catch (e: MalformedURLException) {
-                throw RuntimeException("Invalid entry name: $entryName", e)
+    private val fileUri: String = File(jarFileName).toURI().toString()
+    private val entries: Map<String, EntryMetadata> =
+        JarFile(jarFileName).use { jar ->
+            buildMap {
+                val enumeration = jar.entries()
+                while (enumeration.hasMoreElements()) {
+                    val entry = enumeration.nextElement()
+                    put(entry.name, EntryMetadata(entry.size, entry.method))
+                }
             }
         }
-        return null
+
+    fun getEntryUrlOrNull(entryName: String): URL? {
+        if (entryName !in entries) return null
+        return try {
+            val encodedName = Uri.encode(entryName, "/")
+            URL("jar", null, -1, "$fileUri!/$encodedName", this)
+        } catch (e: MalformedURLException) {
+            throw RuntimeException("Invalid entry name: $entryName", e)
+        }
     }
 
     @Throws(IOException::class)
-    override fun openConnection(url: URL): URLConnection {
-        return ClassPathURLConnection(url)
-    }
-
-    @Suppress("deprecation")
-    @Throws(IOException::class)
-    protected fun finalize() {
-        jarFile.close()
-    }
+    override fun openConnection(url: URL): URLConnection = ClassPathURLConnection(url)
 
     private inner class ClassPathURLConnection(url: URL) : JarURLConnection(url) {
         private var connectionJarFile: JarFile? = null
         private var jarEntry: ZipEntry? = null
         private var jarInput: InputStream? = null
-        private var isClosed = false
+        private var closed = false
 
         init {
             useCaches = false
@@ -61,54 +62,59 @@ internal class AevixURLStreamHandler(jarFileName: String) : Handler() {
 
         @Throws(IOException::class)
         override fun connect() {
-            check(!isClosed) { "JarURLConnection has been closed" }
-            if (!connected) {
-                jarEntry =
-                    this@AevixURLStreamHandler.jarFile.getEntry(entryName)
-                        ?: throw FileNotFoundException(
-                            "URL=$url, zipfile=${this@AevixURLStreamHandler.jarFile.name}"
-                        )
+            if (closed) throw IOException("JarURLConnection has been closed")
+            if (connected) return
+
+            val opened = JarFile(jarFileName)
+            try {
+                jarEntry = opened.getEntry(entryName)
+                    ?: throw FileNotFoundException("URL=$url, zipfile=$jarFileName")
+                connectionJarFile = opened
                 connected = true
+            } catch (t: Throwable) {
+                runCatching { opened.close() }
+                throw t
             }
         }
 
         @Throws(IOException::class)
         override fun getJarFile(): JarFile {
             connect()
-            return connectionJarFile
-                ?: JarFile(this@AevixURLStreamHandler.jarFile.name).also { connectionJarFile = it }
+            return connectionJarFile ?: throw IOException("JarURLConnection is closed")
         }
 
         @Throws(IOException::class)
         override fun getInputStream(): InputStream {
             connect()
-            return jarInput
-                ?: object :
-                        FilterInputStream(
-                            this@AevixURLStreamHandler.jarFile.getInputStream(jarEntry)
-                        ) {
-                        @Throws(IOException::class)
+            if (jarInput == null) {
+                val input = connectionJarFile!!.getInputStream(jarEntry)
+                jarInput =
+                    object : FilterInputStream(input) {
                         override fun close() {
-                            super.close()
-                            isClosed = true
-                            this@AevixURLStreamHandler.jarFile.close()
-                            connectionJarFile?.close()
+                            try {
+                                super.close()
+                            } finally {
+                                closeConnection()
+                            }
                         }
                     }
-                    .also { jarInput = it }
+            }
+            return jarInput!!
         }
 
-        override fun getContentType(): String {
-            return guessContentTypeFromName(entryName) ?: "content/unknown"
+        private fun closeConnection() {
+            if (closed) return
+            closed = true
+            runCatching { connectionJarFile?.close() }
+            connectionJarFile = null
         }
+
+        override fun getContentType(): String =
+            guessContentTypeFromName(entryName) ?: "content/unknown"
 
         override fun getContentLength(): Int {
-            return try {
-                connect()
-                jarEntry?.size?.toInt() ?: -1
-            } catch (ignored: IOException) {
-                -1
-            }
+            val size = entries[entryName]?.size ?: return -1
+            return if (size in 0..Int.MAX_VALUE.toLong()) size.toInt() else -1
         }
     }
 }
