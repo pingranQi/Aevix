@@ -40,3 +40,11 @@ assert 'throw_if_no_exception("java/lang/OutOfMemoryError"' in snapshot
 assert 'throw_if_no_exception("java/lang/NullPointerException"' in snapshot
 assert "env->ThrowNew(exception_class, message);" in snapshot
 assert "if (env->ExceptionCheck()) return fail_snapshot();" in snapshot
+
+
+# Hook callback snapshots are immutable between mutations. Cache them globally and return a
+# thread-local JNI reference rather than allocating and filling three arrays on every invocation.
+assert "jobjectArray cached_snapshot = nullptr;" in source
+assert "NewLocalRef(hook_item->cached_snapshot)" in source
+assert "NewGlobalRef(res)" in source
+assert source.count("hook_item->ClearSnapshot(env);") >= 4
