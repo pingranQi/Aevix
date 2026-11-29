@@ -70,7 +70,9 @@ class ModuleDetectionCache(private val file: File) {
         // Recorded before the early return: a package answered from the cache must still count as
         // touched, or [flush] would throw it away for having been cheap.
         touched.compute(info.packageName) { _, previous ->
-            if (previous == null || key.updatedAt >= previous.updatedAt) key else previous
+            if (previous == null || key.updatedAt > previous.updatedAt ||
+                (key.updatedAt == previous.updatedAt && key.versionCode >= previous.versionCode)
+            ) key else previous
         }
         entries[key]?.let {
             return it
