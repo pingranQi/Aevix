@@ -118,12 +118,7 @@ ElfImage::ElfImage(std::string_view lib_name) : path_(lib_name) {
     header_ = static_cast<ElfW(Ehdr) *>(file_map_);
     parseHeaders(header_);
 
-    // Check for and handle compressed debug symbols.
-    if (decompressGnuDebugData()) {
-        header_debugdata_ = PtrOffset<ElfW(Ehdr) *>(elf_debugdata_.data(), 0);
-        // Re-parse to find the .symtab and its .strtab from the debug data.
-        parseHeaders(header_debugdata_);
-    }
+    // Full symbols and compressed debug data are loaded only if hash lookup misses.
 }
 
 ElfImage::~ElfImage() {
@@ -317,7 +312,21 @@ ElfW(Addr) ElfImage::elfLookup(std::string_view name, uint32_t hash) const {
     return 0;
 }
 
+void ElfImage::ensureDebugDataInitialized() const {
+    std::call_once(debugdata_once_, [this] {
+        auto *self = const_cast<ElfImage *>(this);
+        if (self->symtab_start_ != nullptr && self->symtab_str_start_ != nullptr) {
+            return;
+        }
+        if (self->decompressGnuDebugData()) {
+            self->header_debugdata_ = PtrOffset<ElfW(Ehdr) *>(self->elf_debugdata_.data(), 0);
+            self->parseHeaders(self->header_debugdata_);
+        }
+    });
+}
+
 void ElfImage::ensureLinearMapInitialized() const {
+    ensureDebugDataInitialized();
     if (!symtab_start_ || !symtab_str_start_) return;
 
     // Build once: symbol resolution may be entered concurrently by injected threads. A sorted
