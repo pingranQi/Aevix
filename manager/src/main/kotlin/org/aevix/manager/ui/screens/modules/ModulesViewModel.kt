@@ -447,7 +447,15 @@ class ModulesViewModel(
                     daemonClient
                         .getModuleScopes(moduleRows.map { it.packageName }.distinct())
                         .getOrNull()
-                        ?.groupBy { it.modulePackage }
+                        ?.let { rows ->
+                            val grouped = rows.groupBy { it.modulePackage }
+                            moduleRows
+                                .asSequence()
+                                .map { it.packageName }
+                                .distinct()
+                                .filterNot { it == "lspd" }
+                                .associateWith { grouped[it].orEmpty() }
+                        }
                 }
             moduleRows.forEach { module ->
                 val scope = scopeCache?.get(module.packageName)
