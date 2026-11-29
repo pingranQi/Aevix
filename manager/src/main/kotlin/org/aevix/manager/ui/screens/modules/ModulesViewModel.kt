@@ -466,17 +466,17 @@ class ModulesViewModel(
                         .getModuleScopes(moduleRows.map { it.packageName }.distinct())
                         .getOrNull()
                         ?.let { rows ->
-                            val grouped = rows.groupBy { it.modulePackage }
+                            val grouped = rows.groupBy { it.modulePackage to it.userId }
                             moduleRows
                                 .asSequence()
-                                .map { it.packageName }
+                                .map { it.packageName to it.userId }
                                 .distinct()
-                                .filterNot { it == "lspd" }
+                                .filterNot { it.first == "lspd" }
                                 .associateWith { grouped[it].orEmpty() }
                         }
                 }
             moduleRows.forEach { module ->
-                val scope = scopeCache?.get(module.packageName)
+                val scope = scopeCache?.get(module.packageName to module.userId)
                 // A module is almost always in its own scope, and its icon is already the row's
                 // leading image — counting or showing it again says nothing.
                 //
@@ -593,14 +593,12 @@ class ModulesViewModel(
                 "opened ${detection.inspectedThisRun}",
         )
 
+        val modulesByUser = allModules.groupBy { it.userId }
         val perUser =
             users.map { user ->
                 UserModulesState(
                     user = user,
-                    modules =
-                        allModules
-                            .filter { it.userId == user.id }
-                            .sortedBy { it.normalizedAppName },
+                    modules = modulesByUser[user.id].orEmpty().sortedBy { it.normalizedAppName },
                 )
             }
 
