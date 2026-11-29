@@ -14,6 +14,8 @@ import java.net.URL
 import java.nio.ByteBuffer
 import java.util.Collections
 import java.util.Enumeration
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.jar.JarFile
 import java.util.zip.ZipEntry
 import org.aevix.nativebridge.HookBridge
@@ -28,6 +30,13 @@ class AevixModuleClassLoader : ByteBufferDexClassLoader {
     private val apkPath: String
     private val blockLegacyApi: Boolean
     private val nativeLibraryDirs = mutableListOf<File>()
+    private val libraryLookupCache = ConcurrentHashMap<String, String>()
+    private val missingLibraryCache = ConcurrentHashMap.newKeySet<String>()
+    private val missingLibraryCacheSize = AtomicInteger()
+    private val storedNativeEntries = ConcurrentHashMap<String, Set<String>>()
+    private val resourceHandler by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        AevixURLStreamHandler(apkPath)
+    }
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private constructor(
@@ -97,21 +106,58 @@ class AevixModuleClassLoader : ByteBufferDexClassLoader {
     }
 
     override fun findLibrary(libraryName: String): String? {
+        libraryLookupCache[libraryName]?.let { return it }
+        if (libraryName in missingLibraryCache) return null
+
+        val resolved = resolveLibrary(libraryName)
+        if (resolved == null) {
+            // A module can ask for arbitrary names; bound negative entries independently of the
+            // positive cache so repeated misses are cheap without allowing unbounded growth.
+            rememberMissingLibrary(libraryName)
+            return null
+        }
+        return libraryLookupCache.putIfAbsent(libraryName, resolved) ?: resolved
+    }
+
+    private fun rememberMissingLibrary(libraryName: String) {
+        while (true) {
+            val size = missingLibraryCacheSize.get()
+            if (size >= MAX_MISSING_LIBRARY_CACHE_ENTRIES) return
+            if (missingLibraryCacheSize.compareAndSet(size, size + 1)) break
+        }
+        if (!missingLibraryCache.add(libraryName)) {
+            missingLibraryCacheSize.decrementAndGet()
+        }
+    }
+
+    private fun resolveLibrary(libraryName: String): String? {
         val fileName = System.mapLibraryName(libraryName)
         for (file in nativeLibraryDirs) {
             val path = file.path
             if (path.contains(ZIP_SEPARATOR)) {
                 val split = path.split(ZIP_SEPARATOR, limit = 2)
-                try {
-                    JarFile(split[0]).use { jarFile ->
-                        val entryName = "${split[1]}/$fileName"
-                        val entry = jarFile.getEntry(entryName)
-                        if (entry != null && entry.method == ZipEntry.STORED) {
-                            return "${split[0]}$ZIP_SEPARATOR$entryName"
+                val entryName = "${split[1]}/$fileName"
+                val entries =
+                    storedNativeEntries.computeIfAbsent(split[0]) { archivePath ->
+                        try {
+                            JarFile(archivePath).use { jarFile ->
+                                buildSet {
+                                    val archiveEntries = jarFile.entries()
+                                    while (archiveEntries.hasMoreElements()) {
+                                        val entry = archiveEntries.nextElement()
+                                        if (entry.name.endsWith(".so") && entry.method == ZipEntry.STORED) {
+                                            add(entry.name)
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (e: IOException) {
+                            Log.e(TAG, "Cannot open $archivePath", e)
+                            emptySet()
                         }
                     }
-                } catch (e: IOException) {
-                    Log.e(TAG, "Cannot open ${split[0]}", e)
+                if (entryName in entries) {
+                    return "${split[0]}$ZIP_SEPARATOR$entryName"
                 }
             } else if (file.isDirectory) {
                 val entryPath = File(file, fileName).path
@@ -127,8 +173,7 @@ class AevixModuleClassLoader : ByteBufferDexClassLoader {
 
     override fun findResource(name: String): URL? {
         return try {
-            val urlHandler = AevixURLStreamHandler(apkPath)
-            urlHandler.getEntryUrlOrNull(name)
+            resourceHandler.getEntryUrlOrNull(name)
         } catch (e: IOException) {
             null
         }
@@ -147,6 +192,7 @@ class AevixModuleClassLoader : ByteBufferDexClassLoader {
     companion object {
         private const val TAG = "AevixModuleClassLoader"
         private const val ZIP_SEPARATOR = "!/"
+        private const val MAX_MISSING_LIBRARY_CACHE_ENTRIES = 128
 
         /**
          * What the legacy API is called *here*, which is not what it is called in source: the

@@ -132,7 +132,12 @@ void RegisterNativeLib(const std::string &library_name) {
                     return HookInline(target, replacement, &backup) == 0 ? backup : nullptr;
                 },
             .art_symbol_resolver =
-                [](auto symbol) { return ElfSymbolCache::GetLinker()->getSymbAddress(symbol); },
+                [](auto symbol) {
+                    // LSPlant retains this resolver for the process lifetime; keep one shared
+                    // cache handle rather than incrementing its reference count for every lookup.
+                    static const auto linker = ElfSymbolCache::GetLinker();
+                    return linker ? linker->getSymbAddress(symbol) : nullptr;
+                },
         });
     }();
 

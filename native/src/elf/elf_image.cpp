@@ -118,12 +118,7 @@ ElfImage::ElfImage(std::string_view lib_name) : path_(lib_name) {
     header_ = static_cast<ElfW(Ehdr) *>(file_map_);
     parseHeaders(header_);
 
-    // Check for and handle compressed debug symbols.
-    if (decompressGnuDebugData()) {
-        header_debugdata_ = PtrOffset<ElfW(Ehdr) *>(elf_debugdata_.data(), 0);
-        // Re-parse to find the .symtab and its .strtab from the debug data.
-        parseHeaders(header_debugdata_);
-    }
+    // Full symbols and compressed debug data are loaded only if hash lookup misses.
 }
 
 ElfImage::~ElfImage() {
@@ -208,7 +203,7 @@ void ElfImage::parseHeaders(ElfW(Ehdr) * header) {
     }
 }
 
-bool ElfImage::decompressGnuDebugData() {
+bool ElfImage::decompressGnuDebugData() const {
     ElfW(Shdr) *section_headers = PtrOffset<ElfW(Shdr) *>(header_, header_->e_shoff);
     const char *section_str_table =
         PtrOffset<const char *>(header_, section_headers[header_->e_shstrndx].sh_offset);
@@ -266,17 +261,41 @@ bool ElfImage::decompressGnuDebugData() {
     }
 }
 
-ElfW(Addr) ElfImage::getSymbOffset(std::string_view name, uint32_t gnu_hash,
-                                   uint32_t elf_hash) const {
+void ElfImage::parseDebugDataHeaders() const {
+    if (!header_debugdata_) return;
+
+    ElfW(Shdr) *section_headers =
+        PtrOffset<ElfW(Shdr) *>(header_debugdata_, header_debugdata_->e_shoff);
+    const char *section_str_table =
+        PtrOffset<const char *>(header_debugdata_,
+                                section_headers[header_debugdata_->e_shstrndx].sh_offset);
+
+    for (int i = 0; i < header_debugdata_->e_shnum; ++i) {
+        ElfW(Shdr) *section = &section_headers[i];
+        const char *name = section_str_table + section->sh_name;
+        if (section->sh_type == SHT_SYMTAB && strcmp(name, ".symtab") == 0) {
+            symtab_start_ =
+                PtrOffset<ElfW(Sym) *>(header_debugdata_, section->sh_offset);
+            symtab_count_ = section->sh_size / section->sh_entsize;
+        } else if (section->sh_type == SHT_STRTAB && strcmp(name, ".strtab") == 0) {
+            symtab_str_start_ =
+                PtrOffset<const char *>(header_debugdata_, section->sh_offset);
+        }
+    }
+}
+
+ElfW(Addr) ElfImage::getSymbOffset(std::string_view name, uint32_t gnu_hash) const {
     if (auto offset = gnuLookup(name, gnu_hash); offset > 0) {
         return offset;
-    } else if (offset = elfLookup(name, elf_hash); offset > 0) {
-        return offset;
-    } else if (offset = linearLookup(name); offset > 0) {
-        return offset;
-    } else {
-        return 0;
     }
+    // GNU-hash-only images are common. Do not hash the requested name for a SysV lookup
+    // that cannot run because this image has no SysV hash table.
+    if (nbucket_ != 0) {
+        if (auto offset = elfLookup(name, ElfHash(name)); offset > 0) {
+            return offset;
+        }
+    }
+    return linearLookup(name);
 }
 
 ElfW(Addr) ElfImage::gnuLookup(std::string_view name, uint32_t hash) const {
@@ -318,7 +337,17 @@ ElfW(Addr) ElfImage::elfLookup(std::string_view name, uint32_t hash) const {
     return 0;
 }
 
+void ElfImage::ensureDebugDataInitialized() const {
+    std::call_once(debugdata_once_, [this] {
+        if (decompressGnuDebugData()) {
+            header_debugdata_ = PtrOffset<ElfW(Ehdr) *>(elf_debugdata_.data(), 0);
+            parseDebugDataHeaders();
+        }
+    });
+}
+
 void ElfImage::ensureLinearMapInitialized() const {
+    ensureDebugDataInitialized();
     if (!symtab_start_ || !symtab_str_start_) return;
 
     // Build once: symbol resolution may be entered concurrently by injected threads. A sorted

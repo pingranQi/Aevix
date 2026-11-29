@@ -31,6 +31,7 @@ import org.aevix.ipc.DeviceUser
 import org.aevix.ipc.IFrameworkInstallReceiver
 import org.aevix.ipc.IManagerService
 import org.aevix.ipc.ModuleLoadFailure
+import org.aevix.ipc.ModuleScopeEntry
 import org.aevix.ipc.ScopeEntry
 import org.aevix.daemon.BuildConfig
 import org.aevix.daemon.AevixDaemon
@@ -310,6 +311,9 @@ object ManagerService : IManagerService.Stub() {
   }
 
   override fun getModuleScope(packageName: String) = ModuleDatabase.getModuleScope(packageName)
+
+  override fun getModuleScopes(packageNames: MutableList<String>) =
+      ModuleDatabase.getModuleScopes(packageNames)
 
   // Report the stored preference without forcing debug builds to keep logging enabled.
   // Debug builds default to verbose capture; the user can still turn it off and the switch reflects

@@ -5,6 +5,7 @@ import android.content.IIntentReceiver
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.IPackageManager
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.ParceledListSlice
@@ -16,6 +17,8 @@ import android.util.Log
 import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
+import java.util.HashMap
+import java.util.LinkedHashMap
 import android.os.RemoteException
 import java.util.stream.Collectors
 import org.aevix.daemon.utils.getRealUsers
@@ -242,6 +245,36 @@ private fun IPackageManager.getInstalledPackagesReflect(
   }
 }
 
+/**
+ * One package snapshot per user, retaining uninstalled entries so callers can distinguish
+ * "known but not installed here" from "not known to PackageManager".
+ *
+ * The hidden API performs one Binder transaction per user instead of one transaction per package.
+ */
+fun IPackageManager.getPackageInfoSnapshotForUsers(
+    userIds: List<Int>,
+    packageNames: Set<String>,
+    flags: Int
+): Map<Int, Map<String, PackageInfo>> {
+  val flagParam: Any =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) flags.toLong() else flags
+  val result = LinkedHashMap<Int, Map<String, PackageInfo>>(userIds.size)
+  userIds.distinct().forEach { userId ->
+    val infos =
+        getInstalledPackagesReflect(flagParam, userId)
+            ?: throw IllegalStateException("No package list for user $userId")
+    val packages = HashMap<String, PackageInfo>(minOf(infos.size, packageNames.size))
+    infos.forEach { pkg ->
+      if (pkg.packageName !in packageNames) return@forEach
+      val info = pkg.applicationInfo ?: return@forEach
+      if (info.uid / PER_USER_RANGE != userId) return@forEach
+      packages[pkg.packageName] = pkg
+    }
+    result[userId] = packages
+  }
+  return result
+}
+
 fun IPackageManager.getInstalledPackagesFromAllUsers(
     flags: Int,
     filterNoProcess: Boolean
@@ -267,17 +300,14 @@ fun IPackageManager.getInstalledPackagesFromAllUsers(
             ?: throw IllegalStateException("No package list for user ${user.id}")
     if (infos.isEmpty()) continue
 
-    val validUserApps =
-        infos
-            .parallelStream()
-            .filter { pkg ->
-              val info = pkg.applicationInfo ?: return@filter false
-              info.uid / PER_USER_RANGE == user.id
-            }
-            .filter { isPackageAvailable(it.packageName, user.id, true) }
-            .collect(Collectors.toList())
-
-    result.addAll(validUserApps)
+    // FLAG_INSTALLED is user-specific and remains set for hidden apps. Filtering it locally
+    // avoids a second Binder transaction for every package in this user's snapshot.
+    infos.forEach { pkg ->
+      val info = pkg.applicationInfo ?: return@forEach
+      if (info.uid / PER_USER_RANGE != user.id) return@forEach
+      if ((info.flags and ApplicationInfo.FLAG_INSTALLED) == 0) return@forEach
+      result.add(pkg)
+    }
   }
 
   if (filterNoProcess) {

@@ -20,6 +20,9 @@ data class InstalledModule(
     val isEnabled: Boolean,
     val applicationInfo: ApplicationInfo, // The row's icon is rasterised from this.
 ) {
+    /** Cached sort key, computed once per immutable module snapshot. */
+    val normalizedAppName: String = appName.lowercase()
+
     /**
      * The API version this module *is*, as opposed to the one it asks for.
      *

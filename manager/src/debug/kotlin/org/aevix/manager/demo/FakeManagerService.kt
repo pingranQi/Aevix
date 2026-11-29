@@ -9,6 +9,7 @@ import org.aevix.ipc.DeviceUser
 import org.aevix.ipc.IFrameworkInstallReceiver
 import org.aevix.ipc.IManagerService
 import org.aevix.ipc.ModuleLoadFailure
+import org.aevix.ipc.ModuleScopeEntry
 import org.aevix.ipc.ScopeEntry
 import rikka.parcelablelist.ParcelableListSlice
 import org.aevix.manager.data.model.versionCodeCompat
@@ -217,6 +218,9 @@ class FakeManagerService(
      */
     override fun getModuleScope(packageName: String?): MutableList<ScopeEntry>? =
         if (real == null) mutableListOf() else real.getModuleScope(packageName)
+
+    override fun getModuleScopes(packageNames: MutableList<String>): MutableList<ModuleScopeEntry> =
+        real?.getModuleScopes(packageNames) ?: mutableListOf()
 
     override fun isVerboseLogEnabled(): Boolean = real?.isVerboseLogEnabled ?: false
 
