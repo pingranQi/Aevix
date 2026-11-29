@@ -92,7 +92,10 @@ internal abstract class BaseInvoker<T : Invoker<T, U>, U : Executable>(
                 // FULL/common invocations reuse the immutable callback snapshot. Allocate a
                 // filtered array only when the requested priority actually excludes a hook.
                 val filteredHooks =
-                    if (allModernHooks.all { it.priority <= currentType.maxPriority }) {
+                    if (
+                        allModernHooks.isEmpty() ||
+                            allModernHooks[0].priority <= currentType.maxPriority
+                    ) {
                         allModernHooks
                     } else {
                         allModernHooks.filter { it.priority <= currentType.maxPriority }.toTypedArray()
