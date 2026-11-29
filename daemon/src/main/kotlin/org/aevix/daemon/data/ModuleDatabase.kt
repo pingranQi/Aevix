@@ -64,6 +64,39 @@ object ModuleDatabase {
   }
 
   /**
+   * Reads scope rows for multiple modules in one database query.
+   *
+   * Rows are tagged with their module package so the Binder caller can partition them.
+   */
+  fun getModuleScopes(packageNames: List<String>): MutableList<ModuleScopeEntry> {
+    val names = packageNames.distinct().filter { it != "lspd" }
+    if (names.isEmpty()) return mutableListOf()
+
+    val placeholders = names.joinToString(",") { "?" }
+    val result = mutableListOf<ModuleScopeEntry>()
+    dbHelper.readableDatabase
+        .query(
+            "scope INNER JOIN modules ON scope.mid = modules.mid",
+            arrayOf("modules.module_pkg_name", "app_pkg_name", "user_id"),
+            "modules.module_pkg_name IN ($placeholders)",
+            names.toTypedArray(),
+            null,
+            null,
+            null)
+        .use { cursor ->
+          while (cursor.moveToNext()) {
+            result.add(
+                ModuleScopeEntry().apply {
+                  modulePackage = cursor.getString(0)
+                  packageName = cursor.getString(1)
+                  userId = cursor.getInt(2)
+                })
+          }
+        }
+    return result
+  }
+
+  /**
    * Whether this copy of the module takes every newly installed app.
    *
    * Per user: a module two profiles hold is two copies with two scopes, and the column this
