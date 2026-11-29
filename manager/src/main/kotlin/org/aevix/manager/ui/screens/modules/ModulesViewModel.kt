@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.aevix.ipc.DeviceUser
-import org.aevix.ipc.ScopeEntry
 import org.aevix.manager.data.model.InstalledModule
 import org.aevix.ui.REACH_PREVIEW_LIMIT
 import org.aevix.ui.module.PER_USER_RANGE
