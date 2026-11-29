@@ -20,72 +20,108 @@ struct UniqueFd {
     operator int() const { return fd; }
 };
 
+namespace {
+struct ScopedUtfChars {
+    JNIEnv *env;
+    jstring value;
+    const char *chars;
+
+    ScopedUtfChars(JNIEnv *env, jstring value)
+        : env(env), value(value), chars(value ? env->GetStringUTFChars(value, nullptr) : nullptr) {}
+    ~ScopedUtfChars() {
+        if (chars) env->ReleaseStringUTFChars(value, chars);
+    }
+};
+
+bool BindMountReadOnly(const char *source, const char *target) {
+    if (!source || !source[0] || !target || !target[0]) return true;
+    if (mount(source, target, nullptr, MS_BIND, nullptr) != 0) {
+        PLOGE("bind mount %s -> %s", source, target);
+        return false;
+    }
+    if (mount(nullptr, target, nullptr, MS_BIND | MS_REMOUNT | MS_RDONLY, nullptr) != 0) {
+        PLOGE("remount read-only %s", target);
+        umount(target);
+        return false;
+    }
+    return true;
+}
+
+void UnmountIfMounted(const char *target) {
+    if (!target || !target[0]) return;
+    if (umount(target) != 0 && errno != EINVAL && errno != ENOENT) {
+        PLOGE("unmount %s", target);
+    }
+}
+}  // namespace
+
 extern "C" JNIEXPORT void JNICALL Java_org_aevix_daemon_env_Dex2OatServer_doMountNative(
     JNIEnv *env, jobject, jboolean enabled, jstring r32, jstring d32, jstring r64, jstring d64) {
-    // The module now ships a 64-bit wrapper only, so bin/dex2oat32 is expected to be absent rather
-    // than an error: an empty first byte means "no wrapper for that width" and the mounts below
-    // skip it. Before, the buffer was left uninitialised on failure and mounted whatever the stack
-    // happened to hold.
-    char dex2oat32[PATH_MAX] = {0}, dex2oat64[PATH_MAX] = {0};
-    if (realpath("bin/dex2oat32", dex2oat32) == nullptr) {
-        LOGI("No 32-bit dex2oat wrapper, leaving 32-bit dex2oat alone");
+    char dex2oat32[PATH_MAX] = {};
+    char dex2oat64[PATH_MAX] = {};
+    const bool has32 = realpath("bin/dex2oat32", dex2oat32) != nullptr;
+    const bool has64 = realpath("bin/dex2oat64", dex2oat64) != nullptr;
+    if (!has32) LOGI("No 32-bit dex2oat wrapper; leaving 32-bit dex2oat alone");
+    if (!has64) PLOGE("resolve realpath for bin/dex2oat64");
+
+    ScopedUtfChars r32p(env, r32);
+    ScopedUtfChars d32p(env, d32);
+    ScopedUtfChars r64p(env, r64);
+    ScopedUtfChars d64p(env, d64);
+    if (env->ExceptionCheck()) return;
+
+    const pid_t pid = fork();
+    if (pid < 0) {
+        PLOGE("fork dex2oat mount helper");
+        return;
     }
-    if (realpath("bin/dex2oat64", dex2oat64) == nullptr) {
-        PLOGE("resolve realpath for bin/dex2oat64");
-    }
-
-    const char *r32p = r32 ? env->GetStringUTFChars(r32, nullptr) : nullptr;
-    const char *d32p = d32 ? env->GetStringUTFChars(d32, nullptr) : nullptr;
-    const char *r64p = r64 ? env->GetStringUTFChars(r64, nullptr) : nullptr;
-    const char *d64p = d64 ? env->GetStringUTFChars(d64, nullptr) : nullptr;
-
-    pid_t pid = fork();
-    if (pid > 0) {  // Parent process
-        waitpid(pid, nullptr, 0);
-
-        // Safely release JNI strings in the parent
-        if (r32p) env->ReleaseStringUTFChars(r32, r32p);
-        if (d32p) env->ReleaseStringUTFChars(d32, d32p);
-        if (r64p) env->ReleaseStringUTFChars(r64, r64p);
-        if (d64p) env->ReleaseStringUTFChars(d64, d64p);
-    } else if (pid == 0) {  // Child process
-        UniqueFd ns(open("/proc/1/ns/mnt", O_RDONLY));
-        if (ns >= 0) {
-            setns(ns, CLONE_NEWNS);
+    if (pid > 0) {
+        int status = 0;
+        pid_t waited;
+        do {
+            waited = waitpid(pid, &status, 0);
+        } while (waited < 0 && errno == EINTR);
+        if (waited < 0) {
+            PLOGE("waitpid dex2oat mount helper");
+        } else if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+            LOGE("dex2oat mount helper exited with status %d", status);
         }
-
-        if (enabled) {
-            LOGI("Enable dex2oat wrapper");
-            if (r32p && dex2oat32[0]) {
-                mount(dex2oat32, r32p, nullptr, MS_BIND, nullptr);
-                mount(nullptr, r32p, nullptr, MS_BIND | MS_REMOUNT | MS_RDONLY, nullptr);
-            }
-            if (d32p && dex2oat32[0]) {
-                mount(dex2oat32, d32p, nullptr, MS_BIND, nullptr);
-                mount(nullptr, d32p, nullptr, MS_BIND | MS_REMOUNT | MS_RDONLY, nullptr);
-            }
-            if (r64p) {
-                mount(dex2oat64, r64p, nullptr, MS_BIND, nullptr);
-                mount(nullptr, r64p, nullptr, MS_BIND | MS_REMOUNT | MS_RDONLY, nullptr);
-            }
-            if (d64p) {
-                mount(dex2oat64, d64p, nullptr, MS_BIND, nullptr);
-                mount(nullptr, d64p, nullptr, MS_BIND | MS_REMOUNT | MS_RDONLY, nullptr);
-            }
-            execlp("resetprop", "resetprop", "--delete", "dalvik.vm.dex2oat-flags", nullptr);
-        } else {
-            LOGI("Disable dex2oat wrapper");
-            if (r32p) umount(r32p);
-            if (d32p) umount(d32p);
-            if (r64p) umount(r64p);
-            if (d64p) umount(d64p);
-            execlp("resetprop", "resetprop", "dalvik.vm.dex2oat-flags", "--inline-max-code-units=0",
-                   nullptr);
-        }
-
-        PLOGE("Failed to resetprop");
-        exit(1);
+        return;
     }
+
+    UniqueFd ns(open("/proc/1/ns/mnt", O_RDONLY | O_CLOEXEC));
+    if (ns < 0 || setns(ns, CLONE_NEWNS) != 0) {
+        PLOGE("enter init mount namespace");
+        _exit(1);
+    }
+
+    const char *targets[] = {r32p.chars, d32p.chars, r64p.chars, d64p.chars};
+    const char *sources[] = {has32 ? dex2oat32 : nullptr, has32 ? dex2oat32 : nullptr,
+                             has64 ? dex2oat64 : nullptr, has64 ? dex2oat64 : nullptr};
+
+    if (enabled) {
+        LOGI("Enable dex2oat wrapper");
+        bool mounted[4] = {};
+        for (size_t i = 0; i < 4; ++i) {
+            if (!targets[i] || !targets[i][0] || !sources[i]) continue;
+            if (!BindMountReadOnly(sources[i], targets[i])) {
+                for (size_t j = i; j > 0; --j) {
+                    if (mounted[j - 1]) UnmountIfMounted(targets[j - 1]);
+                }
+                _exit(1);
+            }
+            mounted[i] = true;
+        }
+        execlp("resetprop", "resetprop", "--delete", "dalvik.vm.dex2oat-flags", nullptr);
+    } else {
+        LOGI("Disable dex2oat wrapper");
+        for (const char *target : targets) UnmountIfMounted(target);
+        execlp("resetprop", "resetprop", "dalvik.vm.dex2oat-flags", "--inline-max-code-units=0",
+               nullptr);
+    }
+
+    PLOGE("exec resetprop");
+    _exit(127);
 }
 
 static int setsockcreatecon_raw(const char *context) {
