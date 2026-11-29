@@ -112,7 +112,7 @@ class ModulesViewModel(
     private var moduleLoadJob: Job? = null
     private var moduleLoadGeneration = 0L
     private var factsJob: Job? = null
-    private var factsGeneration = 0L
+    @Volatile private var factsGeneration = 0L
 
 
     /**
