@@ -244,15 +244,36 @@ object ConfigCache {
       val unloadable = mutableMapOf<String, Int>()
 
       val enabledRows = ModuleDatabase.enabledModuleRows()
+      // lspd is managed by the framework itself and has no APK or per-user package state to resolve.
+      val packageRows = enabledRows.filter { it.packageName != "lspd" }
       // User enumeration is one Binder round trip per rebuild, not one per enabled module. The
       // snapshot is immutable for this rebuild and is also the boundary for per-user module state.
-      val users = if (enabledRows.isEmpty()) emptyList() else userManager?.getRealUsers() ?: emptyList()
-      if (enabledRows.isNotEmpty() && users.isEmpty()) {
+      val users = if (packageRows.isEmpty()) emptyList() else userManager?.getRealUsers() ?: emptyList()
+      val sortedUsers = users.sortedBy { it.id }
+      if (packageRows.isNotEmpty() && users.isEmpty()) {
         Log.w(TAG, "No users available; skipping this rebuild rather than assuming nothing exists")
         return false
       }
+      // One PackageManager snapshot per user, not two Binder calls for every module/user pair.
+      // MATCH_UNINSTALLED_PACKAGES is intentional: the caller distinguishes known-but-uninstalled
+      // packages from packages that have disappeared altogether using FLAG_INSTALLED below.
+      val packageInfoByUser: Map<Int, Map<String, android.content.pm.PackageInfo>> =
+          if (packageRows.isEmpty()) {
+            emptyMap()
+          } else {
+            runCatching {
+                  packageManager?.getPackageInfoSnapshotForUsers(
+                      sortedUsers.map { it.id },
+                      packageRows.mapTo(mutableSetOf()) { it.packageName },
+                      MATCH_ALL_FLAGS)
+                }
+                .getOrElse {
+                  Log.w(TAG, "Package enumeration failed; preserving the previous cache", it)
+                  return false
+                } ?: return false
+          }
 
-      enabledRows.forEach { row ->
+      packageRows.forEach { row ->
         val pkgName = row.packageName
         var apkPath = row.apkPath
         if (pkgName == "lspd") return@forEach
@@ -275,22 +296,23 @@ object ConfigCache {
         // for a module held only by users 11 and 12, the three queries returned 10136, 1110136 and
         // 1210136 - user 0 included, though user 0 does not have it.
         //
-        // `isPackageAvailable` is the per-user installed state and answers correctly: false, true,
-        // true for the same module, and the exact inverse for one installed only for user 0. It is
-        // the same test the target resolution below has always used. Hidden counts as held, because
-        // a locked private space hides its apps without ceasing to hold them.
+        // FLAG_INSTALLED is the per-user installed state in the bulk PackageInfo snapshot. It
+        // remains set for a hidden package, so a locked private space still counts as holding the
+        // module without a separate isPackageAvailable/getApplicationHiddenSetting Binder pair.
         //
         // A holder wins the ApplicationInfo, so the data directory the module is handed is one
         // that exists; the lowest user id among them, so it stays put as other users come and go.
         var anyPkgInfo: android.content.pm.PackageInfo? = null
-        for (user in users.sortedBy { it.id }) {
-          val info = packageManager?.getPackageInfoCompat(pkgName, MATCH_ALL_FLAGS, user.id)
-          if (info?.applicationInfo == null) continue
+        val holders = mutableSetOf<Int>()
+        for (user in sortedUsers) {
+          val info = packageInfoByUser[user.id]?.get(pkgName) ?: continue
+          val appInfo = info.applicationInfo ?: continue
           if (anyPkgInfo == null) anyPkgInfo = info
-          if (packageManager?.isPackageAvailable(pkgName, user.id, true) != true) continue
-          moduleUsers[pkgName] = moduleUsers[pkgName].orEmpty() + user.id
+          if ((appInfo.flags and ApplicationInfo.FLAG_INSTALLED) == 0) continue
+          holders.add(user.id)
           if (pkgInfo == null) pkgInfo = info
         }
+        if (holders.isNotEmpty()) moduleUsers[pkgName] = holders
         // Nothing held it, but something answered: still installed somewhere as far as the package
         // manager is concerned, so it is not obsolete and must not have its configuration deleted.
         if (pkgInfo == null) pkgInfo = anyPkgInfo

@@ -5,6 +5,8 @@ import android.content.pm.PackageManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.SharingStarted
@@ -17,7 +19,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.aevix.ipc.DeviceUser
-import org.aevix.ipc.ScopeEntry
 import org.aevix.manager.data.model.InstalledModule
 import org.aevix.ui.REACH_PREVIEW_LIMIT
 import org.aevix.ui.module.PER_USER_RANGE
@@ -108,6 +109,12 @@ class ModulesViewModel(
     private val _isLoading = MutableStateFlow(true)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
+    private var moduleLoadJob: Job? = null
+    private var moduleLoadGeneration = 0L
+    private var factsJob: Job? = null
+    @Volatile private var factsGeneration = 0L
+
+
     /**
      * Whether the daemon answered at all.
      *
@@ -194,7 +201,12 @@ class ModulesViewModel(
                     tab.copy(
                         modules =
                             tab.modules
-                                .map { it.copy(isEnabled = it.packageName in enabled) }
+                                .asSequence()
+                                .map { module ->
+                                    val isEnabled = module.packageName in enabled
+                                    if (module.isEnabled == isEnabled) module
+                                    else module.copy(isEnabled = isEnabled)
+                                }
                                 .filter { module ->
                                     val matchesQuery =
                                         query.isBlank() ||
@@ -209,6 +221,7 @@ class ModulesViewModel(
                                     matchesQuery && matchesFilter
                                 }
                                 .sortedWith(comparatorFor(sort))
+                                .toList()
                     )
                 }
             }
@@ -227,16 +240,16 @@ class ModulesViewModel(
             // Active first: the list's first job is to say what is running.
             ModuleSort.EnabledFirst ->
                 compareByDescending<InstalledModule> { it.isEnabled }
-                    .thenBy { it.appName.lowercase() }
-            ModuleSort.Name -> compareBy { it.appName.lowercase() }
+                    .thenBy { it.normalizedAppName }
+            ModuleSort.Name -> compareBy { it.normalizedAppName }
             ModuleSort.RecentlyUpdated ->
                 compareByDescending<InstalledModule> { it.lastUpdateTime }
-                    .thenBy { it.appName.lowercase() }
+                    .thenBy { it.normalizedAppName }
             ModuleSort.WidestScope ->
                 compareByDescending<InstalledModule> {
                         _facts.value[ModuleKey(it.packageName, it.userId)]?.scopeCount ?: -1
                     }
-                    .thenBy { it.appName.lowercase() }
+                    .thenBy { it.normalizedAppName }
         }
 
     init {
@@ -399,23 +412,33 @@ class ModulesViewModel(
      * and by the reload after an uninstall — the two callers that know the cache is behind.
      */
     fun loadModules(refresh: Boolean = false) {
-        viewModelScope.launch {
-            _isLoading.update { true }
-            val tabs = withContext(Dispatchers.IO) { discover(refresh) }
-            _discovered.update { tabs }
-            _isLoading.update { false }
-            loadFacts(tabs)
-        }
+        val generation = ++moduleLoadGeneration
+        moduleLoadJob?.cancel()
+        moduleLoadJob =
+            viewModelScope.launch {
+                _isLoading.update { true }
+                try {
+                    val tabs = withContext(Dispatchers.IO) { discover(refresh) }
+                    if (generation != moduleLoadGeneration) return@launch
+                    _discovered.update { tabs }
+                    loadFacts(tabs)
+                } finally {
+                    if (generation == moduleLoadGeneration) _isLoading.update { false }
+                }
+            }
     }
 
     /**
      * Reads each module's scope size and API requirement after the list is already on screen.
      *
-     * One binder call per module, so it is deliberately not on the path to first paint — the list
-     * appears immediately and the reach figures fill in.
+     * Scope rows arrive in one batched Binder call, so this stays off the path to first paint —
+     * the list appears immediately and the reach figures fill in.
      */
     private fun loadFacts(tabs: List<UserModulesState>) {
-        viewModelScope.launch(Dispatchers.IO) {
+        val generation = ++factsGeneration
+        factsJob?.cancel()
+        factsJob =
+            viewModelScope.launch(Dispatchers.IO) {
             val api = daemonClient.getLibxposedApiVersion().getOrDefault(0)
             // One call for the whole list, package to reason. Absence is the answer for every
             // other module — it loaded, or it is switched off and there was nothing to load — so
@@ -432,15 +455,28 @@ class ModulesViewModel(
                 }
 
             val collected = mutableMapOf<ModuleKey, ModuleFacts>()
-            // The daemon holds one scope per module package covering every user, so it is read
-            // once here and split per user below — the loop runs over every copy of every module,
-            // because each row needs its own answer.
-            val scopeCache = mutableMapOf<String, List<ScopeEntry>?>()
-            tabs.flatMap { it.modules }.forEach { module ->
-                val scope =
-                    scopeCache.getOrPut(module.packageName) {
-                        daemonClient.getModuleScope(module.packageName).getOrNull()
-                    }
+            // The daemon holds one scope per module package covering every user. Fetch all
+            // requested packages in one Binder transaction, then partition the returned rows.
+            val moduleRows = tabs.flatMap { it.modules }
+            val scopeCache: Map<Pair<String, Int>, List<org.aevix.ipc.ModuleScopeEntry>>? =
+                if (moduleRows.isEmpty()) {
+                    emptyMap()
+                } else {
+                    daemonClient
+                        .getModuleScopes(moduleRows.map { it.packageName }.distinct())
+                        .getOrNull()
+                        ?.let { rows ->
+                            val grouped = rows.groupBy { it.modulePackage to it.userId }
+                            moduleRows
+                                .asSequence()
+                                .map { it.packageName to it.userId }
+                                .distinct()
+                                .filterNot { it.first == "lspd" }
+                                .associateWith { grouped[it].orEmpty() }
+                        }
+                }
+            moduleRows.forEach { module ->
+                val scope = scopeCache?.get(module.packageName to module.userId)
                 // A module is almost always in its own scope, and its icon is already the row's
                 // leading image — counting or showing it again says nothing.
                 //
@@ -486,7 +522,9 @@ class ModulesViewModel(
             // Published once, when every row's answer is in. Handing out a map per module copies
             // the whole thing again for each one, and every copy is a new map to the list, so the
             // rows all recompose for one row's worth of news.
-            _facts.value = collected.toMap()
+            if (generation == factsGeneration && isActive) {
+                _facts.value = collected.toMap()
+            }
         }
     }
 
@@ -555,14 +593,12 @@ class ModulesViewModel(
                 "opened ${detection.inspectedThisRun}",
         )
 
+        val modulesByUser = allModules.groupBy { it.userId }
         val perUser =
             users.map { user ->
                 UserModulesState(
                     user = user,
-                    modules =
-                        allModules
-                            .filter { it.userId == user.id }
-                            .sortedBy { it.appName.lowercase() },
+                    modules = modulesByUser[user.id].orEmpty().sortedBy { it.normalizedAppName },
                 )
             }
 

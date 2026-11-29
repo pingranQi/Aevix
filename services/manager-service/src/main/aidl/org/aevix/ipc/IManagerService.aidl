@@ -5,6 +5,7 @@ import rikka.parcelablelist.ParcelableListSlice;
 import org.aevix.ipc.DeviceUser;
 import org.aevix.ipc.IFrameworkInstallReceiver;
 import org.aevix.ipc.ModuleLoadFailure;
+import org.aevix.ipc.ModuleScopeEntry;
 import org.aevix.ipc.ScopeEntry;
 
 /**
@@ -73,7 +74,7 @@ interface IManagerService {
      * transaction ids follow declaration order, this number is the only thing standing between a
      * mismatched pair and a call that lands on the wrong method.</p>
      */
-    const int PROTOCOL_VERSION = 5;
+    const int PROTOCOL_VERSION = 6;
 
     /**
      * Which generation of this interface the daemon implements, never below 1.
@@ -288,6 +289,13 @@ interface IManagerService {
      * does not take them away again.</p>
      */
     @nullable List<ScopeEntry> getModuleScope(String packageName);
+
+    /**
+     * Reads configured scope rows for several modules in one Binder transaction.
+     * Each row carries its owning module package so the caller can partition the result.
+     * An empty result is a successful read with no matching rows.
+     */
+    List<ModuleScopeEntry> getModuleScopes(in List<String> packageNames);
 
     /**
      * Replaces a module's scope with exactly this set.

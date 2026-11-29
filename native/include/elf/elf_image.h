@@ -57,10 +57,9 @@ public:
     template <typename T = void *>
         requires(std::is_pointer_v<T>)
     const T getSymbAddress(std::string_view name) const {
-        // Pre-calculate hashes for efficiency.
-        auto gnu_hash = GnuHash(name);
-        auto elf_hash = ElfHash(name);
-        auto offset = getSymbOffset(name, gnu_hash, elf_hash);
+        // Compute the fallback ELF hash only when GNU hash lookup misses.
+        const auto gnu_hash = GnuHash(name);
+        const auto offset = getSymbOffset(name, gnu_hash);
         if (offset > 0 && base_ != nullptr) {
             // The final address is: base_address + symbol_offset - load_bias
             return reinterpret_cast<T>(reinterpret_cast<uintptr_t>(base_) + offset - bias_);
@@ -114,7 +113,8 @@ private:
     // Parses the main ELF headers from a given header pointer.
     void parseHeaders(ElfW(Ehdr) * header);
     // Decompresses the .gnu_debugdata section if it exists.
-    bool decompressGnuDebugData();
+    bool decompressGnuDebugData() const;
+    void parseDebugDataHeaders() const;
 
     // Looks up a symbol offset using the ELF hash table.
     ElfW(Addr) elfLookup(std::string_view name, uint32_t hash) const;
@@ -128,9 +128,10 @@ private:
     ElfW(Addr) prefixLookupFirst(std::string_view prefix) const;
 
     // Gets a symbol's offset from the start of the file.
-    ElfW(Addr) getSymbOffset(std::string_view name, uint32_t gnu_hash, uint32_t elf_hash) const;
+    ElfW(Addr) getSymbOffset(std::string_view name, uint32_t gnu_hash) const;
 
     // Lazily initializes the map for linear symbol lookups from the .symtab section.
+    void ensureDebugDataInitialized() const;
     void ensureLinearMapInitialized() const;
 
     // Calculates the standard ELF hash for a symbol name.
@@ -168,11 +169,11 @@ private:
     uint32_t *gnu_chain_ = nullptr;
 
     // For stripped binaries with .gnu_debugdata
-    std::string elf_debugdata_;
-    ElfW(Ehdr) *header_debugdata_ = nullptr;
-    ElfW(Sym) *symtab_start_ = nullptr;
-    ElfW(Off) symtab_count_ = 0;
-    const char *symtab_str_start_ = nullptr;
+    mutable std::string elf_debugdata_;
+    mutable ElfW(Ehdr) *header_debugdata_ = nullptr;
+    mutable ElfW(Sym) *symtab_start_ = nullptr;
+    mutable ElfW(Off) symtab_count_ = 0;
+    mutable const char *symtab_str_start_ = nullptr;
 
     struct SymbolEntry {
         std::string_view name;
@@ -181,6 +182,7 @@ private:
 
     // Contiguous, name-sorted index avoids per-symbol tree nodes and pointer chasing.
     mutable std::vector<SymbolEntry> symtabs_;
+    mutable std::once_flag debugdata_once_;
     mutable std::once_flag symtabs_once_;
 };
 
