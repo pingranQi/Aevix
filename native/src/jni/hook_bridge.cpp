@@ -38,13 +38,7 @@ struct HookItem {
 
     CallbackList legacy_callbacks;
     CallbackList modern_callbacks;
-
-    static void InsertCallback(CallbackList &callbacks, jint priority, jobject callback) {
-        const auto position = std::upper_bound(
-            callbacks.begin(), callbacks.end(), priority,
-            [](jint value, const CallbackEntry &entry) { return value > entry.priority; });
-        callbacks.insert(position, {priority, callback});
-    }
+    bool callbacks_sorted = true;
 
     jobjectArray cached_snapshot = nullptr;
     jclass cached_snapshot_type = nullptr;
@@ -391,10 +385,11 @@ AEVIX_DEF_NATIVE_METHOD(jboolean, HookBridge, hookMethod, jboolean useModernApi,
     jobject global_callback = env->NewGlobalRef(callback);
     if (!global_callback) return JNI_FALSE;
     if (useModernApi) {
-        HookItem::InsertCallback(hook_item->modern_callbacks, priority, global_callback);
+        hook_item->modern_callbacks.push_back({priority, global_callback});
     } else {
-        HookItem::InsertCallback(hook_item->legacy_callbacks, priority, global_callback);
+        hook_item->legacy_callbacks.push_back({priority, global_callback});
     }
+    hook_item->callbacks_sorted = false;
     hook_item->ClearSnapshot(env);
     return JNI_TRUE;
 }
@@ -472,12 +467,9 @@ AEVIX_DEF_NATIVE_METHOD(jboolean, HookBridge, replaceCallback, jboolean useModer
         if (!replacement) return JNI_FALSE;
 
         env->DeleteGlobalRef(i->callback);
-        if (i->priority == newPriority) {
-            i->callback = replacement;
-        } else {
-            callbacks.erase(i);
-            HookItem::InsertCallback(callbacks, newPriority, replacement);
-        }
+        i->priority = newPriority;
+        i->callback = replacement;
+        hook_item->callbacks_sorted = false;
         hook_item->ClearSnapshot(env);
         return JNI_TRUE;
     }
@@ -921,6 +913,20 @@ AEVIX_DEF_NATIVE_METHOD(jobjectArray, HookBridge, callbackSnapshot, jclass callb
 
     // Lock to ensure a consistent snapshot of the callback lists.
     lsplant::JNIMonitor monitor(env, backup);
+
+    // Registration appends in O(1); sort once when the first invocation requests a snapshot.
+    // This avoids O(n^2) element shifting when a module registers a large callback batch.
+    if (!hook_item->callbacks_sorted) {
+        const auto by_priority = [](const HookItem::CallbackEntry &left,
+                                    const HookItem::CallbackEntry &right) {
+            return left.priority > right.priority;
+        };
+        std::stable_sort(hook_item->modern_callbacks.begin(), hook_item->modern_callbacks.end(),
+                         by_priority);
+        std::stable_sort(hook_item->legacy_callbacks.begin(), hook_item->legacy_callbacks.end(),
+                         by_priority);
+        hook_item->callbacks_sorted = true;
+    }
 
     if (hook_item->cached_snapshot && hook_item->cached_snapshot_type &&
         env->IsSameObject(callback_class, hook_item->cached_snapshot_type)) {
