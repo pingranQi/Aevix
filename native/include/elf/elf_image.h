@@ -57,10 +57,9 @@ public:
     template <typename T = void *>
         requires(std::is_pointer_v<T>)
     const T getSymbAddress(std::string_view name) const {
-        // Pre-calculate hashes for efficiency.
-        auto gnu_hash = GnuHash(name);
-        auto elf_hash = ElfHash(name);
-        auto offset = getSymbOffset(name, gnu_hash, elf_hash);
+        // Compute the fallback ELF hash only when GNU hash lookup misses.
+        const auto gnu_hash = GnuHash(name);
+        const auto offset = getSymbOffset(name, gnu_hash);
         if (offset > 0 && base_ != nullptr) {
             // The final address is: base_address + symbol_offset - load_bias
             return reinterpret_cast<T>(reinterpret_cast<uintptr_t>(base_) + offset - bias_);
@@ -128,7 +127,7 @@ private:
     ElfW(Addr) prefixLookupFirst(std::string_view prefix) const;
 
     // Gets a symbol's offset from the start of the file.
-    ElfW(Addr) getSymbOffset(std::string_view name, uint32_t gnu_hash, uint32_t elf_hash) const;
+    ElfW(Addr) getSymbOffset(std::string_view name, uint32_t gnu_hash) const;
 
     // Lazily initializes the map for linear symbol lookups from the .symtab section.
     void ensureLinearMapInitialized() const;
