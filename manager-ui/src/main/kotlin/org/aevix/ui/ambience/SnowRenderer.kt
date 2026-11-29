@@ -33,6 +33,14 @@ class SnowRenderer : AmbienceRenderer {
         const val MIN_SCALE = 0.4f
         const val MAX_SCALE = 3f
 
+        private val ARM_ANGLES = floatArrayOf(0f, PI.toFloat() / 3f, PI.toFloat() * 2f / 3f)
+        private val ARM_COS = FloatArray(3) { cos(ARM_ANGLES[it]) }
+        private val ARM_SIN = FloatArray(3) { sin(ARM_ANGLES[it]) }
+        private val BARB_POS_COS = FloatArray(3) { cos(ARM_ANGLES[it] + 0.55f) }
+        private val BARB_POS_SIN = FloatArray(3) { sin(ARM_ANGLES[it] + 0.55f) }
+        private val BARB_NEG_COS = FloatArray(3) { cos(ARM_ANGLES[it] - 0.55f) }
+        private val BARB_NEG_SIN = FloatArray(3) { sin(ARM_ANGLES[it] - 0.55f) }
+
         /** Slow enough to read as almost-still air; fast enough to read as a squall. */
         const val MIN_SPEED = 0.2f
         const val MAX_SPEED = 5f
@@ -74,15 +82,6 @@ class SnowRenderer : AmbienceRenderer {
     private val shardLifeMs = 1100f
     private val growMs = 1500f
 
-    private companion object Directions {
-        private val ARM_ANGLES = floatArrayOf(0f, PI.toFloat() / 3f, PI.toFloat() * 2f / 3f)
-        private val ARM_COS = FloatArray(3) { cos(ARM_ANGLES[it]) }
-        private val ARM_SIN = FloatArray(3) { sin(ARM_ANGLES[it]) }
-        private val BARB_POS_COS = FloatArray(3) { cos(ARM_ANGLES[it] + 0.55f) }
-        private val BARB_POS_SIN = FloatArray(3) { sin(ARM_ANGLES[it] + 0.55f) }
-        private val BARB_NEG_COS = FloatArray(3) { cos(ARM_ANGLES[it] - 0.55f) }
-        private val BARB_NEG_SIN = FloatArray(3) { sin(ARM_ANGLES[it] - 0.55f) }
-    }
 
     override val isAnimating: Boolean
         // Snowfall has no rest to park on: the floor under [speed] is above zero precisely so that
