@@ -104,6 +104,10 @@ extern "C" JNIEXPORT void JNICALL Java_org_aevix_daemon_env_Dex2OatServer_doMoun
                              has64 ? dex2oat64 : nullptr, has64 ? dex2oat64 : nullptr};
 
     if (enabled) {
+        if (!has64) {
+            LOGE("Cannot enable dex2oat wrapper without bin/dex2oat64");
+            _exit(1);
+        }
         LOGI("Enable dex2oat wrapper");
         bool mounted[4] = {};
         for (size_t i = 0; i < 4; ++i) {
