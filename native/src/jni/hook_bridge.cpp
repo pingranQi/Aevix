@@ -875,7 +875,7 @@ AEVIX_DEF_NATIVE_METHOD(jboolean, HookBridge, makeFieldWritable, jobject field, 
     using DecodeJObject = void *(*)(void * /*Thread*/, jobject);  // Thread::DecodeJObject() const
     using GetArtField = void *(*)(void * /*mirror::Field*/);      // mirror::Field::GetArtField()
 
-    static const auto *art = ElfSymbolCache::GetArt();
+    static const auto art = ElfSymbolCache::GetArt();
     static const auto current_thread =
         art ? art->getSymbAddress<CurrentFromGdb>("_ZN3art6Thread14CurrentFromGdbEv") : nullptr;
     static const auto decode_jobject =
