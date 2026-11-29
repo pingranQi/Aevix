@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import android.util.Log
 import org.aevix.ipc.ScopeEntry
+import org.aevix.ipc.ModuleScopeEntry
 import org.aevix.daemon.system.NotificationManager
 
 private const val TAG = "AevixModuleDatabase"
