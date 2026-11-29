@@ -19,7 +19,7 @@ class ElfImage;
  * @class ElfSymbolCache
  * @brief A singleton cache for frequently accessed system library ELF images.
  *
- * All methods are static and guarantee thread-safe, one-time initialization
+ * All methods are static and guarantee thread-safe lazy initialization and invalidation
  * of the underlying ElfImage objects.
  */
 class ElfSymbolCache {
@@ -32,7 +32,7 @@ public:
 
     /**
      * @brief Gets the cached ElfImage for the Binder library (libbinder.so).
-     * @return A const pointer to the ElfImage, or nullptr if it could not be loaded.
+     * @return A shared owner of the ElfImage, or an empty pointer if it could not be loaded.
      */
     static std::shared_ptr<const ElfImage> GetLibBinder();
 
