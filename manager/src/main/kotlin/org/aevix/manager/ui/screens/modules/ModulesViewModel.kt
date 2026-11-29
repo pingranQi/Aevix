@@ -458,7 +458,7 @@ class ModulesViewModel(
             // The daemon holds one scope per module package covering every user. Fetch all
             // requested packages in one Binder transaction, then partition the returned rows.
             val moduleRows = tabs.flatMap { it.modules }
-            val scopeCache: Map<String, List<org.aevix.ipc.ModuleScopeEntry>>? =
+            val scopeCache: Map<Pair<String, Int>, List<org.aevix.ipc.ModuleScopeEntry>>? =
                 if (moduleRows.isEmpty()) {
                     emptyMap()
                 } else {
