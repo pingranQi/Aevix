@@ -1,0 +1,239 @@
+name: Stable Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: "Stable version (for example 2.2.1; do not include the v prefix)"
+        required: true
+        type: string
+      source_ref:
+        description: "Branch, tag, or commit to release"
+        required: true
+        default: master
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: stable-release-${{ inputs.release_version }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish stable release
+    runs-on: ubuntu-26.04
+    env:
+      CCACHE_COMPILERCHECK: "%compiler% -dumpmachine; %compiler% -dumpversion"
+      CCACHE_NOHASHDIR: "true"
+      CCACHE_HARDLINK: "true"
+      CCACHE_BASEDIR: "${{ github.workspace }}"
+
+    steps:
+      - name: Validate release inputs
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::release_version must be a stable semantic version such as 2.2.1"
+            exit 1
+          fi
+          echo "RELEASE_TAG=v$RELEASE_VERSION" >> "$GITHUB_ENV"
+
+      - name: Checkout release source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_ref }}
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Resolve release commit and reject reused tags
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE_SHA="$(git rev-parse HEAD)"
+          if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "::error::Tag $RELEASE_TAG already exists. Stable releases are immutable."
+            exit 1
+          fi
+          git tag "$RELEASE_TAG" "$SOURCE_SHA"
+          echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
+          echo "SOURCE_REF=${{ inputs.source_ref }}" >> "$GITHUB_ENV"
+
+      - name: Test dex2oat recursion guard
+        run: python3 dex2oat/tests/test_wrapper_recursion.py
+
+      - name: Test OAT hook ABI fallback
+        run: python3 dex2oat/tests/test_oat_hook_abi.py
+
+      - name: Test ART primitive widening rules
+        run: |
+          c++ -std=c++20 -Wall -Wextra -Werror -Inative/src native/tests/test_primitive_widening.cpp -o /tmp/aevix-primitive-widening
+          /tmp/aevix-primitive-widening
+
+      - name: Test ART HookBridge contract
+        run: python3 native/tests/test_hook_bridge_contract.py
+
+      - name: Test inline hook backend registry
+        run: |
+          c++ -std=c++20 -Wall -Wextra -Werror -Inative/include native/tests/test_inline_hook_registry.cpp -o /tmp/aevix-inline-hook-registry
+          /tmp/aevix-inline-hook-registry
+          python3 native/tests/test_inline_hook_backend_contract.py
+          python3 native/tests/test_art_invalidation_rollback.py
+
+      - name: Test module hot-reload generation handoff
+        run: python3 xposed/tests/test_hot_reload_generation_contract.py
+
+      - name: Check translations
+        run: |
+          python3 manager/tools/check_translations.py manager/src/main/res
+          python3 manager/tools/check_translations.py daemon/src/main/res
+
+      - name: Write signing key
+        shell: bash
+        env:
+          KEY_STORE: ${{ secrets.KEY_STORE }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          ALIAS: ${{ secrets.ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEY_STORE" || -z "$KEY_STORE_PASSWORD" || -z "$ALIAS" || -z "$KEY_PASSWORD" ]]; then
+            echo "::error::Signing secrets are required for a stable release. Refusing to publish an unsigned package."
+            exit 1
+          fi
+          {
+            echo "androidStorePassword=$KEY_STORE_PASSWORD"
+            echo "androidKeyAlias=$ALIAS"
+            echo "androidKeyPassword=$KEY_PASSWORD"
+            echo "androidStoreFile=key.jks"
+          } >> gradle.properties
+          printf '%s' "$KEY_STORE" | base64 --decode > key.jks
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Configure Gradle properties
+        run: |
+          echo 'android.native.buildOutput=verbose' >> ~/.gradle/gradle.properties
+          echo 'org.gradle.parallel=true' >> ~/.gradle/gradle.properties
+          echo 'org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8 -XX:+UseParallelGC' >> ~/.gradle/gradle.properties
+
+      - name: Setup ninja
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL -o /tmp/ninja.zip https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux.zip
+          unzip -o -q /tmp/ninja.zip -d "$HOME/.local/bin"
+          chmod +x "$HOME/.local/bin/ninja"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "NINJA_EXECUTABLE=$HOME/.local/bin/ninja" >> "$GITHUB_ENV"
+          "$HOME/.local/bin/ninja" --version
+
+      - name: Setup ccache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.ccache
+            ${{ github.workspace }}/.ccache
+          key: ${{ runner.os }}-ccache-${{ hashFiles('**/build.gradle') }}-${{ hashFiles('**/CMakeLists.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Remove Android's cmake
+        shell: bash
+        run: rm -rf "$ANDROID_HOME/cmake"
+
+      - name: Test daemon and module runtime regressions
+        run: ./gradlew :daemon:testDebugUnitTest :xposed:testDebugUnitTest --no-daemon --console=plain
+
+      - name: Build release packages
+        run: ./gradlew zipAll
+
+      - name: Prepare release assets
+        id: prepare
+        shell: bash
+        run: |
+          set -euo pipefail
+          RELEASE_ZIP="$(find zygisk/release -maxdepth 1 -name 'Aevix-*-Release.zip' -print -quit)"
+          DEBUG_ZIP="$(find zygisk/release -maxdepth 1 -name 'Aevix-*-Debug.zip' -print -quit)"
+          test -n "$RELEASE_ZIP"
+          test -n "$DEBUG_ZIP"
+          echo "release_zip=$RELEASE_ZIP" >> "$GITHUB_OUTPUT"
+          echo "debug_zip=$DEBUG_ZIP" >> "$GITHUB_OUTPUT"
+          echo "release_name=$(basename "$RELEASE_ZIP")" >> "$GITHUB_OUTPUT"
+          echo "debug_name=$(basename "$DEBUG_ZIP")" >> "$GITHUB_OUTPUT"
+          mkdir -p Aevix-Release Aevix-Debug
+          unzip -q "$RELEASE_ZIP" -d Aevix-Release
+          unzip -q "$DEBUG_ZIP" -d Aevix-Debug
+
+      - name: Upload release package artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: stable-release-package
+          path: ${{ steps.prepare.outputs.release_zip }}
+
+      - name: Upload debug package artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: stable-debug-package
+          path: ${{ steps.prepare.outputs.debug_zip }}
+
+      - name: Upload mappings
+        uses: actions/upload-artifact@v7
+        with:
+          name: stable-release-mappings
+          path: |
+            zygisk/build/outputs/mapping
+            manager/build/outputs/mapping
+            daemon/build/outputs/mapping
+
+      - name: Upload native symbols
+        uses: actions/upload-artifact@v7
+        with:
+          name: stable-release-symbols
+          path: |
+            zygisk/build/symbols
+            daemon/build/symbols
+            dex2oat/build/symbols
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: stable-release-test-reports
+          if-no-files-found: ignore
+          path: |
+            daemon/build/reports/tests
+            xposed/build/reports/tests
+
+      - name: Publish stable GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ env.RELEASE_TAG }}
+          RELEASE_ZIP: ${{ steps.prepare.outputs.release_zip }}
+          DEBUG_ZIP: ${{ steps.prepare.outputs.debug_zip }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          notes="$(printf '# Aevix %s\n\n%s\n\n---\n\nBuilt from [`%s`](https://github.com/${GITHUB_REPOSITORY}/commit/${SOURCE_SHA}) via [CI run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}).\n' "${RELEASE_TAG#v}" "$(cat zygisk/changelog.md)" "$SOURCE_SHA")"
+          gh release create "$RELEASE_TAG" \
+            --latest \
+            --target "$SOURCE_SHA" \
+            --title "Aevix $RELEASE_TAG" \
+            --notes "$notes" \
+            "$RELEASE_ZIP" \
+            "$DEBUG_ZIP"
