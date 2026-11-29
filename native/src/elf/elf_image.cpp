@@ -319,20 +319,20 @@ ElfW(Addr) ElfImage::elfLookup(std::string_view name, uint32_t hash) const {
 }
 
 void ElfImage::ensureLinearMapInitialized() const {
-    // Lazily parse the .symtab section and build a map for faster lookups.
-    if (!symtabs_.empty() || !symtab_start_ || !symtab_str_start_) {
-        return;
-    }
+    if (!symtab_start_ || !symtab_str_start_) return;
 
-    for (ElfW(Off) i = 0; i < symtab_count_; ++i) {
-        auto *sym = &symtab_start_[i];
-        unsigned int st_type = ELF_ST_TYPE(sym->st_info);
-        // We only care about function or object symbols that have a size.
-        if ((st_type == STT_FUNC || st_type == STT_OBJECT) && sym->st_size > 0) {
-            const char *st_name = symtab_str_start_ + sym->st_name;
-            symtabs_.emplace(st_name, sym);
+    // Symbol lookup can be entered concurrently by multiple injected threads. Publish the
+    // secondary index exactly once; an empty symbol table must also count as initialized.
+    std::call_once(symtabs_once_, [this] {
+        for (ElfW(Off) i = 0; i < symtab_count_; ++i) {
+            auto *sym = &symtab_start_[i];
+            const unsigned int st_type = ELF_ST_TYPE(sym->st_info);
+            if ((st_type == STT_FUNC || st_type == STT_OBJECT) && sym->st_size > 0) {
+                const char *st_name = symtab_str_start_ + sym->st_name;
+                symtabs_.emplace(st_name, sym);
+            }
         }
-    }
+    });
 }
 
 ElfW(Addr) ElfImage::linearLookup(std::string_view name) const {
