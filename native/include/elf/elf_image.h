@@ -3,7 +3,7 @@
 #include <link.h>
 #include <linux/elf.h>
 
-#include <map>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -174,9 +174,14 @@ private:
     ElfW(Off) symtab_count_ = 0;
     const char *symtab_str_start_ = nullptr;
 
-    // Lazily-initialized map for fast linear lookups.
-    // `mutable` allows init in const methods.
-    mutable std::map<std::string_view, ElfW(Sym) *> symtabs_;
+    struct SymbolEntry {
+        std::string_view name;
+        ElfW(Sym) *symbol;
+    };
+
+    // Contiguous, name-sorted index avoids per-symbol tree nodes and pointer chasing.
+    mutable std::vector<SymbolEntry> symtabs_;
+    mutable std::once_flag symtabs_once_;
 };
 
 // --- Inlined Hash Function Implementations ---

@@ -42,8 +42,8 @@ class ModuleDetectionCache(private val file: File) {
 
     private val entries = ConcurrentHashMap<Key, ModuleManifest>()
 
-    /** The keys this process has asked about, whether or not the answer had to be computed. */
-    private val touched = ConcurrentHashMap.newKeySet<Key>()
+    /** Latest inspected key per package; bounded by installed package count, not process lifetime. */
+    private val touched = ConcurrentHashMap<String, Key>()
 
     @Volatile private var loaded = false
 
@@ -69,7 +69,11 @@ class ModuleDetectionCache(private val file: File) {
         val key = Key(info.packageName, versionCode, updatedAt)
         // Recorded before the early return: a package answered from the cache must still count as
         // touched, or [flush] would throw it away for having been cheap.
-        touched += key
+        touched.compute(info.packageName) { _, previous ->
+            if (previous == null || key.updatedAt > previous.updatedAt ||
+                (key.updatedAt == previous.updatedAt && key.versionCode >= previous.versionCode)
+            ) key else previous
+        }
         entries[key]?.let {
             return it
         }
@@ -89,12 +93,9 @@ class ModuleDetectionCache(private val file: File) {
     @Synchronized
     fun flush(seen: Set<String>) {
         if (!dirty) return
-        // Retained by key rather than by package name, which is what drops the stale entry an
-        // update leaves behind: both keys name the same package and only the newer one was
-        // touched. [seen] is still needed, because [touched] accumulates for the life of the
-        // process — after an uninstall the caller's set is the only one that knows the package is
-        // gone.
-        entries.keys.retainAll { it in touched && it.packageName in seen }
+        // Keep only the latest inspected version of each package. This also bounds the touched
+        // index across repeated package updates instead of retaining every historical key.
+        entries.keys.retainAll { touched[it.packageName] == it && it.packageName in seen }
         runCatching {
             file.parentFile?.mkdirs()
             file.writeText(

@@ -1,5 +1,6 @@
 #include "elf/symbol_cache.h"
 
+#include <memory>
 #include <mutex>
 
 #include "common/config.h"

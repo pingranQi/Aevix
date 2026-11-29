@@ -319,48 +319,70 @@ ElfW(Addr) ElfImage::elfLookup(std::string_view name, uint32_t hash) const {
 }
 
 void ElfImage::ensureLinearMapInitialized() const {
-    // Lazily parse the .symtab section and build a map for faster lookups.
-    if (!symtabs_.empty() || !symtab_start_ || !symtab_str_start_) {
-        return;
-    }
+    if (!symtab_start_ || !symtab_str_start_) return;
 
-    for (ElfW(Off) i = 0; i < symtab_count_; ++i) {
-        auto *sym = &symtab_start_[i];
-        unsigned int st_type = ELF_ST_TYPE(sym->st_info);
-        // We only care about function or object symbols that have a size.
-        if ((st_type == STT_FUNC || st_type == STT_OBJECT) && sym->st_size > 0) {
-            const char *st_name = symtab_str_start_ + sym->st_name;
-            symtabs_.emplace(st_name, sym);
+    // Build once: symbol resolution may be entered concurrently by injected threads. A sorted
+    // contiguous index has lower lookup overhead and substantially less allocation than map nodes.
+    std::call_once(symtabs_once_, [this] {
+        size_t entry_count = 0;
+        for (ElfW(Off) i = 0; i < symtab_count_; ++i) {
+            const auto &sym = symtab_start_[i];
+            const unsigned int st_type = ELF_ST_TYPE(sym.st_info);
+            if ((st_type == STT_FUNC || st_type == STT_OBJECT) && sym.st_size > 0) {
+                ++entry_count;
+            }
         }
-    }
+        symtabs_.reserve(entry_count);
+        for (ElfW(Off) i = 0; i < symtab_count_; ++i) {
+            auto *sym = &symtab_start_[i];
+            const unsigned int st_type = ELF_ST_TYPE(sym->st_info);
+            if ((st_type == STT_FUNC || st_type == STT_OBJECT) && sym->st_size > 0) {
+                symtabs_.push_back({symtab_str_start_ + sym->st_name, sym});
+            }
+        }
+        // The symbol pointer is ordered within this one contiguous symbol table, preserving the
+        // original first-match behavior for duplicate names without stable_sort's temporary buffer.
+        std::sort(symtabs_.begin(), symtabs_.end(),
+                  [](const SymbolEntry &left, const SymbolEntry &right) {
+                      if (left.name != right.name) return left.name < right.name;
+                      return left.symbol < right.symbol;
+                  });
+        const auto unique_end =
+            std::unique(symtabs_.begin(), symtabs_.end(),
+                        [](const SymbolEntry &left, const SymbolEntry &right) {
+                            return left.name == right.name;
+                        });
+        symtabs_.erase(unique_end, symtabs_.end());
+    });
 }
 
 ElfW(Addr) ElfImage::linearLookup(std::string_view name) const {
     ensureLinearMapInitialized();
-    auto it = symtabs_.find(name);
-    if (it != symtabs_.end()) {
-        return it->second->st_value;
-    }
-    return 0;
+    const auto it = std::lower_bound(
+        symtabs_.begin(), symtabs_.end(), name,
+        [](const SymbolEntry &entry, std::string_view value) { return entry.name < value; });
+    return it != symtabs_.end() && it->name == name ? it->symbol->st_value : 0;
 }
 
 std::vector<ElfW(Addr)> ElfImage::linearRangeLookup(std::string_view name) const {
     ensureLinearMapInitialized();
-    std::vector<ElfW(Addr)> res;
-    for (auto [it, end] = symtabs_.equal_range(name); it != end; ++it) {
-        res.emplace_back(it->second->st_value);
-    }
-    return res;
+    std::vector<ElfW(Addr)> result;
+    const auto first = std::lower_bound(
+        symtabs_.begin(), symtabs_.end(), name,
+        [](const SymbolEntry &entry, std::string_view value) { return entry.name < value; });
+    const auto last = std::upper_bound(
+        first, symtabs_.end(), name,
+        [](std::string_view value, const SymbolEntry &entry) { return value < entry.name; });
+    for (auto it = first; it != last; ++it) result.emplace_back(it->symbol->st_value);
+    return result;
 }
 
 ElfW(Addr) ElfImage::prefixLookupFirst(std::string_view prefix) const {
     ensureLinearMapInitialized();
-    // lower_bound finds the first element not less than the prefix.
-    auto it = symtabs_.lower_bound(prefix);
-    if (it != symtabs_.end() && it->first.starts_with(prefix)) {
-        return it->second->st_value;
-    }
-    return 0;
+    const auto it = std::lower_bound(
+        symtabs_.begin(), symtabs_.end(), prefix,
+        [](const SymbolEntry &entry, std::string_view value) { return entry.name < value; });
+    return it != symtabs_.end() && it->name.starts_with(prefix) ? it->symbol->st_value : 0;
 }
 
 namespace {
