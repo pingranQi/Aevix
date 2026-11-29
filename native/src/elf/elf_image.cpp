@@ -266,11 +266,10 @@ bool ElfImage::decompressGnuDebugData() {
     }
 }
 
-ElfW(Addr) ElfImage::getSymbOffset(std::string_view name, uint32_t gnu_hash,
-                                   uint32_t elf_hash) const {
+ElfW(Addr) ElfImage::getSymbOffset(std::string_view name, uint32_t gnu_hash) const {
     if (auto offset = gnuLookup(name, gnu_hash); offset > 0) {
         return offset;
-    } else if (offset = elfLookup(name, elf_hash); offset > 0) {
+    } else if (offset = elfLookup(name, ElfHash(name)); offset > 0) {
         return offset;
     } else if (offset = linearLookup(name); offset > 0) {
         return offset;
