@@ -96,6 +96,14 @@ class CircuitRenderer : AmbienceRenderer {
     /** A routed polyline, plus its cumulative lengths for pulse travel. */
     private class Trace(val points: List<Offset>) {
         val lengths: List<Float> = points.zipWithNext { a, b -> hypot(b.x - a.x, b.y - a.y) }
+        private val cumulativeLengths =
+            FloatArray(lengths.size).also { cumulative ->
+                var travelled = 0f
+                for (i in lengths.indices) {
+                    travelled += lengths[i]
+                    cumulative[i] = travelled
+                }
+            }
         val total: Float = lengths.sum().coerceAtLeast(1f)
 
         /**
@@ -123,17 +131,23 @@ class CircuitRenderer : AmbienceRenderer {
 
         /** Where a pulse sits after travelling [distance] along the trace. */
         fun pointAt(distance: Float): Offset {
-            var remaining = distance.coerceIn(0f, total)
-            for (i in lengths.indices) {
-                if (remaining <= lengths[i]) {
-                    val t = if (lengths[i] == 0f) 0f else remaining / lengths[i]
-                    val a = points[i]
-                    val b = points[i + 1]
-                    return Offset(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
-                }
-                remaining -= lengths[i]
+            val remaining = distance.coerceIn(0f, total)
+            var low = 0
+            var high = cumulativeLengths.size
+            while (low < high) {
+                val middle = (low + high) ushr 1
+                if (cumulativeLengths[middle] < remaining) low = middle + 1 else high = middle
             }
-            return points.last()
+            if (low == lengths.size) return points.last()
+
+            val startDistance = if (low == 0) 0f else cumulativeLengths[low - 1]
+            val segmentLength = lengths[low]
+            val t =
+                if (segmentLength == 0f) 0f
+                else (remaining - startDistance) / segmentLength
+            val a = points[low]
+            val b = points[low + 1]
+            return Offset(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
         }
     }
 
