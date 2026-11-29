@@ -287,13 +287,15 @@ void ElfImage::parseDebugDataHeaders() const {
 ElfW(Addr) ElfImage::getSymbOffset(std::string_view name, uint32_t gnu_hash) const {
     if (auto offset = gnuLookup(name, gnu_hash); offset > 0) {
         return offset;
-    } else if (offset = elfLookup(name, ElfHash(name)); offset > 0) {
-        return offset;
-    } else if (offset = linearLookup(name); offset > 0) {
-        return offset;
-    } else {
-        return 0;
     }
+    // GNU-hash-only images are common. Do not hash the requested name for a SysV lookup
+    // that cannot run because this image has no SysV hash table.
+    if (nbucket_ != 0) {
+        if (auto offset = elfLookup(name, ElfHash(name)); offset > 0) {
+            return offset;
+        }
+    }
+    return linearLookup(name);
 }
 
 ElfW(Addr) ElfImage::gnuLookup(std::string_view name, uint32_t hash) const {
