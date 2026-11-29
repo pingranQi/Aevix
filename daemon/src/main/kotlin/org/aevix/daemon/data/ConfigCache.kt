@@ -294,10 +294,9 @@ object ConfigCache {
         // for a module held only by users 11 and 12, the three queries returned 10136, 1110136 and
         // 1210136 - user 0 included, though user 0 does not have it.
         //
-        // `isPackageAvailable` is the per-user installed state and answers correctly: false, true,
-        // true for the same module, and the exact inverse for one installed only for user 0. It is
-        // the same test the target resolution below has always used. Hidden counts as held, because
-        // a locked private space hides its apps without ceasing to hold them.
+        // FLAG_INSTALLED is the per-user installed state in the bulk PackageInfo snapshot. It
+        // remains set for a hidden package, so a locked private space still counts as holding the
+        // module without a separate isPackageAvailable/getApplicationHiddenSetting Binder pair.
         //
         // A holder wins the ApplicationInfo, so the data directory the module is handed is one
         // that exists; the lowest user id among them, so it stays put as other users come and go.
