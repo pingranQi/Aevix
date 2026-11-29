@@ -19,6 +19,8 @@ data class InstalledModule(
     val lastUpdateTime: Long,
     val isEnabled: Boolean,
     val applicationInfo: ApplicationInfo, // The row's icon is rasterised from this.
+    /** Cached sort key; data-class copies retain it while only enabled state changes. */
+    val normalizedAppName: String = appName.lowercase(),
 ) {
     /**
      * The API version this module *is*, as opposed to the one it asks for.
