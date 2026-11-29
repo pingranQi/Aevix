@@ -15,6 +15,7 @@ import java.nio.ByteBuffer
 import java.util.Collections
 import java.util.Enumeration
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.jar.JarFile
 import java.util.zip.ZipEntry
 import org.aevix.nativebridge.HookBridge
@@ -31,6 +32,7 @@ class AevixModuleClassLoader : ByteBufferDexClassLoader {
     private val nativeLibraryDirs = mutableListOf<File>()
     private val libraryLookupCache = ConcurrentHashMap<String, String>()
     private val missingLibraryCache = ConcurrentHashMap.newKeySet<String>()
+    private val missingLibraryCacheSize = AtomicInteger()
     private val storedNativeEntries = ConcurrentHashMap<String, Set<String>>()
     private val resourceHandler by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         AevixURLStreamHandler(apkPath)
@@ -111,12 +113,21 @@ class AevixModuleClassLoader : ByteBufferDexClassLoader {
         if (resolved == null) {
             // A module can ask for arbitrary names; bound negative entries independently of the
             // positive cache so repeated misses are cheap without allowing unbounded growth.
-            if (missingLibraryCache.size < MAX_MISSING_LIBRARY_CACHE_ENTRIES) {
-                missingLibraryCache.add(libraryName)
-            }
+            rememberMissingLibrary(libraryName)
             return null
         }
         return libraryLookupCache.putIfAbsent(libraryName, resolved) ?: resolved
+    }
+
+    private fun rememberMissingLibrary(libraryName: String) {
+        while (true) {
+            val size = missingLibraryCacheSize.get()
+            if (size >= MAX_MISSING_LIBRARY_CACHE_ENTRIES) return
+            if (missingLibraryCacheSize.compareAndSet(size, size + 1)) break
+        }
+        if (!missingLibraryCache.add(libraryName)) {
+            missingLibraryCacheSize.decrementAndGet()
+        }
     }
 
     private fun resolveLibrary(libraryName: String): String? {
