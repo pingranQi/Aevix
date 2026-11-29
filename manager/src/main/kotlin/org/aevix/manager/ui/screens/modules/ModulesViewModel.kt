@@ -227,16 +227,16 @@ class ModulesViewModel(
             // Active first: the list's first job is to say what is running.
             ModuleSort.EnabledFirst ->
                 compareByDescending<InstalledModule> { it.isEnabled }
-                    .thenBy { it.appName.lowercase() }
-            ModuleSort.Name -> compareBy { it.appName.lowercase() }
+                    .thenBy { it.normalizedAppName }
+            ModuleSort.Name -> compareBy { it.normalizedAppName }
             ModuleSort.RecentlyUpdated ->
                 compareByDescending<InstalledModule> { it.lastUpdateTime }
-                    .thenBy { it.appName.lowercase() }
+                    .thenBy { it.normalizedAppName }
             ModuleSort.WidestScope ->
                 compareByDescending<InstalledModule> {
                         _facts.value[ModuleKey(it.packageName, it.userId)]?.scopeCount ?: -1
                     }
-                    .thenBy { it.appName.lowercase() }
+                    .thenBy { it.normalizedAppName }
         }
 
     init {
@@ -567,7 +567,7 @@ class ModulesViewModel(
                     modules =
                         allModules
                             .filter { it.userId == user.id }
-                            .sortedBy { it.appName.lowercase() },
+                            .sortedBy { it.normalizedAppName },
                 )
             }
 
