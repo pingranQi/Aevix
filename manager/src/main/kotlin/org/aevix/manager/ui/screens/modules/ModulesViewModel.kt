@@ -5,6 +5,8 @@ import android.content.pm.PackageManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.SharingStarted
@@ -106,6 +108,12 @@ class ModulesViewModel(
 
     private val _isLoading = MutableStateFlow(true)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
+
+    private var moduleLoadJob: Job? = null
+    private var moduleLoadGeneration = 0L
+    private var factsJob: Job? = null
+    private var factsGeneration = 0L
+
 
     /**
      * Whether the daemon answered at all.
@@ -404,23 +412,33 @@ class ModulesViewModel(
      * and by the reload after an uninstall — the two callers that know the cache is behind.
      */
     fun loadModules(refresh: Boolean = false) {
-        viewModelScope.launch {
-            _isLoading.update { true }
-            val tabs = withContext(Dispatchers.IO) { discover(refresh) }
-            _discovered.update { tabs }
-            _isLoading.update { false }
-            loadFacts(tabs)
-        }
+        val generation = ++moduleLoadGeneration
+        moduleLoadJob?.cancel()
+        moduleLoadJob =
+            viewModelScope.launch {
+                _isLoading.update { true }
+                try {
+                    val tabs = withContext(Dispatchers.IO) { discover(refresh) }
+                    if (generation != moduleLoadGeneration) return@launch
+                    _discovered.update { tabs }
+                    loadFacts(tabs)
+                } finally {
+                    if (generation == moduleLoadGeneration) _isLoading.update { false }
+                }
+            }
     }
 
     /**
      * Reads each module's scope size and API requirement after the list is already on screen.
      *
-     * One binder call per module, so it is deliberately not on the path to first paint — the list
-     * appears immediately and the reach figures fill in.
+     * Scope rows arrive in one batched Binder call, so this stays off the path to first paint —
+     * the list appears immediately and the reach figures fill in.
      */
     private fun loadFacts(tabs: List<UserModulesState>) {
-        viewModelScope.launch(Dispatchers.IO) {
+        val generation = ++factsGeneration
+        factsJob?.cancel()
+        factsJob =
+            viewModelScope.launch(Dispatchers.IO) {
             val api = daemonClient.getLibxposedApiVersion().getOrDefault(0)
             // One call for the whole list, package to reason. Absence is the answer for every
             // other module — it loaded, or it is switched off and there was nothing to load — so
@@ -504,7 +522,9 @@ class ModulesViewModel(
             // Published once, when every row's answer is in. Handing out a map per module copies
             // the whole thing again for each one, and every copy is a new map to the list, so the
             // rows all recompose for one row's worth of news.
-            _facts.value = collected.toMap()
+            if (generation == factsGeneration && isActive) {
+                _facts.value = collected.toMap()
+            }
         }
     }
 
