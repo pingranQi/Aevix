@@ -26,7 +26,7 @@ class ElfSymbolCache {
 public:
     /**
      * @brief Gets the cached ElfImage for the ART library (libart.so).
-     * @return A const pointer to the ElfImage, or nullptr if it could not be loaded.
+     * @return A shared owner of the ElfImage, or an empty pointer if it could not be loaded.
      */
     static std::shared_ptr<const ElfImage> GetArt();
 
@@ -54,9 +54,10 @@ public:
     static bool ClearCache(const ElfImage *image_to_clear);
 
     /**
-     * @brief Clears the cache, releasing all ElfImage objects.
+     * @brief Unpublishes all cached ElfImage objects.
      *
-     * This is primarily for testing or specific shutdown scenarios.
+     * Existing shared owners keep each object alive until their last use completes. This is
+     * primarily for testing or specific shutdown scenarios.
      * After this call, the next call to a Get...() method will reload the library from scratch.
      */
     static void ClearCache();
