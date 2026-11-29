@@ -1,4 +1,5 @@
 #include <fcntl.h>
+#include <limits.h>
 #include <jni.h>
 #include <sched.h>
 #include <stdlib.h>
