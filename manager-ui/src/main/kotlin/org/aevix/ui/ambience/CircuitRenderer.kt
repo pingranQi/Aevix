@@ -403,9 +403,11 @@ class CircuitRenderer : AmbienceRenderer {
             pulse.trace.pads.forEachIndexed { index, pad ->
                 if (pad.distance in before..pulse.distance) pulse.litPads[index] = 1f
             }
-            pulse.litPads.keys.toList().forEach { key ->
-                val decayed = pulse.litPads.getValue(key) - dt / 700f
-                if (decayed <= 0f) pulse.litPads.remove(key) else pulse.litPads[key] = decayed
+            val litPads = pulse.litPads.entries.iterator()
+            while (litPads.hasNext()) {
+                val entry = litPads.next()
+                val decayed = entry.value - dt / 700f
+                if (decayed <= 0f) litPads.remove() else entry.setValue(decayed)
             }
         }
         pulses.removeAll { it.distance > it.trace.total && it.litPads.isEmpty() }
@@ -493,9 +495,11 @@ class CircuitRenderer : AmbienceRenderer {
 
             var drawn = 0f
             val target = trace.total * stagger
-            trace.points.zipWithNext { a, b ->
+            for (pointIndex in 0 until trace.points.lastIndex) {
+                if (drawn >= target) break
+                val a = trace.points[pointIndex]
+                val b = trace.points[pointIndex + 1]
                 val segment = hypot(b.x - a.x, b.y - a.y)
-                if (drawn >= target) return@zipWithNext
                 val fraction = ((target - drawn) / segment).coerceIn(0f, 1f)
                 drawLine(
                     // The board is the picture rather than a texture behind one, and much below
