@@ -254,11 +254,14 @@ class SnowRenderer : AmbienceRenderer {
                 end = Offset(centre.x + dx, centre.y + dy),
                 strokeWidth = width,
             )
-            // A barb near each tip, angled back along the arm.
-            for (side in listOf(1f, -1f)) {
+            // A barb near each tip, angled back along the arm. Fixed loops avoid allocating
+            // temporary lists for every arm of every flake on every frame.
+            for (sideIndex in 0..1) {
+                val side = if (sideIndex == 0) 1f else -1f
                 val tip = Offset(centre.x + dx * side, centre.y + dy * side)
                 val inner = Offset(centre.x + dx * side * 0.55f, centre.y + dy * side * 0.55f)
-                for (branch in listOf(0.55f, -0.55f)) {
+                for (branchIndex in 0..1) {
+                    val branch = if (branchIndex == 0) 0.55f else -0.55f
                     val bTheta = theta + branch
                     drawLine(
                         color = color,
