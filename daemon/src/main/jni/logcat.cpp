@@ -180,7 +180,8 @@ void Logcat::ProcessBuffer(struct log_msg* buf) {
     // Zero-copy tag extraction (excluding null terminator)
     std::string_view tag(entry.tag, entry.tagLen > 0 ? entry.tagLen - 1 : 0);
 
-    const bool is_module = std::binary_search(kModuleTags.begin(), kModuleTags.end(), tag);
+    const bool is_module = (modules_enabled_ || verbose_enabled_) &&
+                           std::binary_search(kModuleTags.begin(), kModuleTags.end(), tag);
     if (modules_enabled_ && is_module) {
         modules_written_ += FastWrite(entry, modules_fd_);
     }
