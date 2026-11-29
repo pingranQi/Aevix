@@ -66,8 +66,11 @@ extern "C" JNIEXPORT void JNICALL Java_org_aevix_daemon_env_Dex2OatServer_doMoun
     if (!has64) PLOGE("resolve realpath for bin/dex2oat64");
 
     ScopedUtfChars r32p(env, r32);
+    if (env->ExceptionCheck()) return;
     ScopedUtfChars d32p(env, d32);
+    if (env->ExceptionCheck()) return;
     ScopedUtfChars r64p(env, r64);
+    if (env->ExceptionCheck()) return;
     ScopedUtfChars d64p(env, d64);
     if (env->ExceptionCheck()) return;
 
