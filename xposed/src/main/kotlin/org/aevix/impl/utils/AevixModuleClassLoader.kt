@@ -30,7 +30,7 @@ class AevixModuleClassLoader : ByteBufferDexClassLoader {
     private val blockLegacyApi: Boolean
     private val nativeLibraryDirs = mutableListOf<File>()
     private val libraryLookupCache = ConcurrentHashMap<String, String>()
-    private val archiveEntryMethods = ConcurrentHashMap<String, Map<String, Int>>()
+    private val storedNativeEntries = ConcurrentHashMap<String, Set<String>>()
     private val resourceHandler by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         AevixURLStreamHandler(apkPath)
     }
@@ -103,11 +103,9 @@ class AevixModuleClassLoader : ByteBufferDexClassLoader {
     }
 
     override fun findLibrary(libraryName: String): String? {
-        val result =
-            libraryLookupCache.computeIfAbsent(libraryName) {
-                resolveLibrary(it) ?: NO_LIBRARY
-            }
-        return result.takeUnless { it == NO_LIBRARY }
+        libraryLookupCache[libraryName]?.let { return it }
+        val resolved = resolveLibrary(libraryName) ?: return null
+        return libraryLookupCache.putIfAbsent(libraryName, resolved) ?: resolved
     }
 
     private fun resolveLibrary(libraryName: String): String? {
@@ -117,24 +115,26 @@ class AevixModuleClassLoader : ByteBufferDexClassLoader {
             if (path.contains(ZIP_SEPARATOR)) {
                 val split = path.split(ZIP_SEPARATOR, limit = 2)
                 val entryName = "${split[1]}/$fileName"
-                val methods =
-                    archiveEntryMethods.computeIfAbsent(split[0]) { archivePath ->
+                val entries =
+                    storedNativeEntries.computeIfAbsent(split[0]) { archivePath ->
                         try {
                             JarFile(archivePath).use { jarFile ->
-                                buildMap {
-                                    val entries = jarFile.entries()
-                                    while (entries.hasMoreElements()) {
-                                        val entry = entries.nextElement()
-                                        put(entry.name, entry.method)
+                                buildSet {
+                                    val archiveEntries = jarFile.entries()
+                                    while (archiveEntries.hasMoreElements()) {
+                                        val entry = archiveEntries.nextElement()
+                                        if (entry.name.endsWith(".so") && entry.method == ZipEntry.STORED) {
+                                            add(entry.name)
+                                        }
                                     }
                                 }
                             }
                         } catch (e: IOException) {
                             Log.e(TAG, "Cannot open $archivePath", e)
-                            emptyMap()
+                            emptySet()
                         }
                     }
-                if (methods[entryName] == ZipEntry.STORED) {
+                if (entryName in entries) {
                     return "${split[0]}$ZIP_SEPARATOR$entryName"
                 }
             } else if (file.isDirectory) {
@@ -170,7 +170,6 @@ class AevixModuleClassLoader : ByteBufferDexClassLoader {
     companion object {
         private const val TAG = "AevixModuleClassLoader"
         private const val ZIP_SEPARATOR = "!/"
-        private const val NO_LIBRARY = "\u0000"
 
         /**
          * What the legacy API is called *here*, which is not what it is called in source: the
