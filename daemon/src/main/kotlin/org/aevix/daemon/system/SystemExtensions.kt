@@ -5,6 +5,7 @@ import android.content.IIntentReceiver
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.IPackageManager
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.ParceledListSlice
@@ -299,17 +300,14 @@ fun IPackageManager.getInstalledPackagesFromAllUsers(
             ?: throw IllegalStateException("No package list for user ${user.id}")
     if (infos.isEmpty()) continue
 
-    val validUserApps =
-        infos
-            .parallelStream()
-            .filter { pkg ->
-              val info = pkg.applicationInfo ?: return@filter false
-              info.uid / PER_USER_RANGE == user.id
-            }
-            .filter { isPackageAvailable(it.packageName, user.id, true) }
-            .collect(Collectors.toList())
-
-    result.addAll(validUserApps)
+    // FLAG_INSTALLED is user-specific and remains set for hidden apps. Filtering it locally
+    // avoids a second Binder transaction for every package in this user's snapshot.
+    infos.forEach { pkg ->
+      val info = pkg.applicationInfo ?: return@forEach
+      if (info.uid / PER_USER_RANGE != user.id) return@forEach
+      if ((info.flags and ApplicationInfo.FLAG_INSTALLED) == 0) return@forEach
+      result.add(pkg)
+    }
   }
 
   if (filterNoProcess) {
