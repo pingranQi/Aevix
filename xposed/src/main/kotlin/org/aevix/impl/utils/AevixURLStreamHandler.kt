@@ -87,7 +87,13 @@ internal class AevixURLStreamHandler(private val jarFileName: String) : Handler(
         override fun getInputStream(): InputStream {
             connect()
             if (jarInput == null) {
-                val input = connectionJarFile!!.getInputStream(jarEntry)
+                val input =
+                    try {
+                        connectionJarFile!!.getInputStream(jarEntry)
+                    } catch (t: Throwable) {
+                        closeConnection()
+                        throw t
+                    }
                 jarInput =
                     object : FilterInputStream(input) {
                         override fun close() {
