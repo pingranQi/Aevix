@@ -61,7 +61,6 @@ jobs:
           fi
           git tag "$RELEASE_TAG" "$SOURCE_SHA"
           echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
-          echo "SOURCE_REF=${{ inputs.source_ref }}" >> "$GITHUB_ENV"
 
       - name: Test dex2oat recursion guard
         run: python3 dex2oat/tests/test_wrapper_recursion.py
@@ -223,7 +222,7 @@ jobs:
       - name: Publish stable GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ env.RELEASE_TAG }}
+          RELEASE_TAG: v${{ inputs.release_version }}
           RELEASE_ZIP: ${{ steps.prepare.outputs.release_zip }}
           DEBUG_ZIP: ${{ steps.prepare.outputs.debug_zip }}
         shell: bash
