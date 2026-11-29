@@ -252,6 +252,22 @@ object ConfigCache {
         Log.w(TAG, "No users available; skipping this rebuild rather than assuming nothing exists")
         return false
       }
+      // One PackageManager snapshot per user, not two Binder calls for every module/user pair.
+      // MATCH_UNINSTALLED_PACKAGES is intentional: the caller distinguishes known-but-uninstalled
+      // packages from packages that have disappeared altogether using FLAG_INSTALLED below.
+      val packageInfoByUser: Map<Int, Map<String, android.content.pm.PackageInfo>> =
+          if (enabledRows.isEmpty()) {
+            emptyMap()
+          } else {
+            runCatching {
+                  packageManager?.getPackageInfoSnapshotForUsers(
+                      sortedUsers.map { it.id }, MATCH_ALL_FLAGS)
+                }
+                .getOrElse {
+                  Log.w(TAG, "Package enumeration failed; preserving the previous cache", it)
+                  return false
+                } ?: return false
+          }
 
       enabledRows.forEach { row ->
         val pkgName = row.packageName
@@ -286,10 +302,10 @@ object ConfigCache {
         var anyPkgInfo: android.content.pm.PackageInfo? = null
         val holders = mutableSetOf<Int>()
         for (user in sortedUsers) {
-          val info = packageManager?.getPackageInfoCompat(pkgName, MATCH_ALL_FLAGS, user.id)
-          if (info?.applicationInfo == null) continue
+          val info = packageInfoByUser[user.id]?.get(pkgName) ?: continue
+          val appInfo = info.applicationInfo ?: continue
           if (anyPkgInfo == null) anyPkgInfo = info
-          if (packageManager?.isPackageAvailable(pkgName, user.id, true) != true) continue
+          if ((appInfo.flags and ApplicationInfo.FLAG_INSTALLED) == 0) continue
           holders.add(user.id)
           if (pkgInfo == null) pkgInfo = info
         }
