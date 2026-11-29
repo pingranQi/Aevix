@@ -35,6 +35,20 @@ struct HookItem {
     std::multimap<jint, jobject, std::greater<>> legacy_callbacks;
     std::multimap<jint, jobject, std::greater<>> modern_callbacks;
 
+    jobjectArray cached_snapshot = nullptr;
+    jclass cached_snapshot_type = nullptr;
+
+    void ClearSnapshot(JNIEnv *env) {
+        if (cached_snapshot) {
+            env->DeleteGlobalRef(cached_snapshot);
+            cached_snapshot = nullptr;
+        }
+        if (cached_snapshot_type) {
+            env->DeleteGlobalRef(cached_snapshot_type);
+            cached_snapshot_type = nullptr;
+        }
+    }
+
 private:
     // The backup is an atomic jobject.
     // This is crucial for thread safety during the initial hooking process.
@@ -363,11 +377,14 @@ AEVIX_DEF_NATIVE_METHOD(jboolean, HookBridge, hookMethod, jboolean useModernApi,
     lsplant::JNIMonitor monitor(env, backup);
 
     // Store a global reference to the callback object itself.
+    jobject global_callback = env->NewGlobalRef(callback);
+    if (!global_callback) return JNI_FALSE;
     if (useModernApi) {
-        hook_item->modern_callbacks.emplace(priority, env->NewGlobalRef(callback));
+        hook_item->modern_callbacks.emplace(priority, global_callback);
     } else {
-        hook_item->legacy_callbacks.emplace(priority, env->NewGlobalRef(callback));
+        hook_item->legacy_callbacks.emplace(priority, global_callback);
     }
+    hook_item->ClearSnapshot(env);
     return JNI_TRUE;
 }
 
@@ -397,6 +414,7 @@ AEVIX_DEF_NATIVE_METHOD(jboolean, HookBridge, unhookMethod, jboolean useModernAp
         if (env->IsSameObject(i->second, callback)) {
             env->DeleteGlobalRef(i->second);  // Clean up the global reference.
             callbacks.erase(i);
+            hook_item->ClearSnapshot(env);
             return JNI_TRUE;
         }
     }
@@ -452,6 +470,7 @@ AEVIX_DEF_NATIVE_METHOD(jboolean, HookBridge, replaceCallback, jboolean useModer
             callbacks.erase(i);
             callbacks.emplace(newPriority, replacement);
         }
+        hook_item->ClearSnapshot(env);
         return JNI_TRUE;
     }
 
@@ -895,6 +914,12 @@ AEVIX_DEF_NATIVE_METHOD(jobjectArray, HookBridge, callbackSnapshot, jclass callb
     // Lock to ensure a consistent snapshot of the callback lists.
     lsplant::JNIMonitor monitor(env, backup);
 
+    if (hook_item->cached_snapshot && hook_item->cached_snapshot_type &&
+        env->IsSameObject(callback_class, hook_item->cached_snapshot_type)) {
+        return static_cast<jobjectArray>(env->NewLocalRef(hook_item->cached_snapshot));
+    }
+    hook_item->ClearSnapshot(env);
+
     // No callbacks means the dispatcher can invoke the original without allocating JNI arrays.
     if (hook_item->modern_callbacks.empty() && hook_item->legacy_callbacks.empty()) return nullptr;
 
@@ -1013,6 +1038,16 @@ AEVIX_DEF_NATIVE_METHOD(jobjectArray, HookBridge, callbackSnapshot, jclass callb
 
     env->SetObjectArrayElement(res, 1, legacy);
     if (env->ExceptionCheck()) return fail_snapshot();
+
+    auto cached_snapshot = static_cast<jobjectArray>(env->NewGlobalRef(res));
+    if (!cached_snapshot || env->ExceptionCheck()) return fail_snapshot();
+    auto cached_type = static_cast<jclass>(env->NewGlobalRef(callback_class));
+    if (!cached_type || env->ExceptionCheck()) {
+        env->DeleteGlobalRef(cached_snapshot);
+        return fail_snapshot();
+    }
+    hook_item->cached_snapshot = cached_snapshot;
+    hook_item->cached_snapshot_type = cached_type;
 
     env->DeleteLocalRef(modern);
     env->DeleteLocalRef(legacy);
