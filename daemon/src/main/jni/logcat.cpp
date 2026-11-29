@@ -180,19 +180,21 @@ void Logcat::ProcessBuffer(struct log_msg* buf) {
     // Zero-copy tag extraction (excluding null terminator)
     std::string_view tag(entry.tag, entry.tagLen > 0 ? entry.tagLen - 1 : 0);
 
-    // Check if tag is in the Module list
-    bool is_module = std::binary_search(kModuleTags.begin(), kModuleTags.end(), tag);
-    if (is_module && modules_enabled_) {
+    const bool is_module = std::binary_search(kModuleTags.begin(), kModuleTags.end(), tag);
+    if (modules_enabled_ && is_module) {
         modules_written_ += FastWrite(entry, modules_fd_);
     }
 
-    // Filtering logic for Verbose stream
-    bool match_exact = std::binary_search(kExactTags.begin(), kExactTags.end(), tag);
-    bool match_prefix = std::any_of(kPrefixTags.begin(), kPrefixTags.end(),
-                                    [&](auto p) { return tag.starts_with(p); });
-    if (verbose_enabled_ && (entry.pid == my_pid_ || is_module || buf->id() == LOG_ID_CRASH ||
-                             match_exact || match_prefix)) {
-        verbose_written_ += FastWrite(entry, verbose_fd_);
+    // Tag classification is only needed while the verbose stream is enabled. Most log records
+    // belong to neither stream, so avoid exact/prefix scans when verbose capture is disabled and
+    // avoid the prefix scan when an earlier cheap condition already routes the record.
+    if (verbose_enabled_) {
+        const bool route_verbose =
+            entry.pid == my_pid_ || is_module || buf->id() == LOG_ID_CRASH ||
+            std::binary_search(kExactTags.begin(), kExactTags.end(), tag) ||
+            std::any_of(kPrefixTags.begin(), kPrefixTags.end(),
+                        [&](auto prefix) { return tag.starts_with(prefix); });
+        if (route_verbose) verbose_written_ += FastWrite(entry, verbose_fd_);
     }
 
     // Feedback Loop: The daemon listens to its own Logcat output for remote commands.
