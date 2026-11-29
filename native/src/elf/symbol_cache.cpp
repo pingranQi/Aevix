@@ -1,9 +1,7 @@
 #include "elf/symbol_cache.h"
 
-#include <atomic>
 #include <memory>
 #include <mutex>
-#include <vector>
 
 #include "common/config.h"
 #include "elf/elf_image.h"
@@ -14,69 +12,56 @@ namespace {
 
 struct ImageCache {
     std::mutex mutex;
-    std::unique_ptr<const ElfImage> current;
-    std::vector<std::unique_ptr<const ElfImage>> retired;
-    std::atomic<const ElfImage *> published{nullptr};
+    std::shared_ptr<const ElfImage> image;
 };
 
-// Retired images remain alive because Get* returns a raw pointer whose caller may
-// still be using it when ClearCache runs. Publication is atomic; ownership changes
-// are serialized by the cache mutex.
 ImageCache g_art_image;
 ImageCache g_binder_image;
 ImageCache g_linker_image;
 
-const ElfImage *Get(ImageCache &cache, const char *path) {
-    if (const auto *image = cache.published.load(std::memory_order_acquire)) {
+std::shared_ptr<const ElfImage> Get(ImageCache &cache, const char *path) {
+    if (auto image = std::atomic_load_explicit(&cache.image, std::memory_order_acquire)) {
         return image;
     }
 
     std::lock_guard<std::mutex> lock(cache.mutex);
-    if (const auto *image = cache.published.load(std::memory_order_relaxed)) {
+    if (auto image = std::atomic_load_explicit(&cache.image, std::memory_order_relaxed)) {
         return image;
     }
 
-    auto image = std::make_unique<ElfImage>(path);
-    if (!image->IsValid()) {
+    auto loaded = std::make_shared<ElfImage>(path);
+    if (!loaded->IsValid()) {
         return nullptr;
     }
 
-    cache.current = std::move(image);
-    const auto *published = cache.current.get();
-    cache.published.store(published, std::memory_order_release);
+    std::shared_ptr<const ElfImage> published = std::move(loaded);
+    std::atomic_store_explicit(&cache.image, published, std::memory_order_release);
     return published;
 }
 
 bool Clear(ImageCache &cache, const ElfImage *image_to_clear) {
     std::lock_guard<std::mutex> lock(cache.mutex);
-    if (cache.current.get() != image_to_clear) {
+    auto current = std::atomic_load_explicit(&cache.image, std::memory_order_acquire);
+    if (current.get() != image_to_clear) {
         return false;
     }
 
-    cache.published.store(nullptr, std::memory_order_release);
-    cache.retired.push_back(std::move(cache.current));
+    std::atomic_store_explicit(
+        &cache.image, std::shared_ptr<const ElfImage>{}, std::memory_order_release);
     return true;
-}
-
-void Clear(ImageCache &cache) {
-    std::lock_guard<std::mutex> lock(cache.mutex);
-    cache.published.store(nullptr, std::memory_order_release);
-    if (cache.current) {
-        cache.retired.push_back(std::move(cache.current));
-    }
 }
 
 }  // namespace
 
-const ElfImage *ElfSymbolCache::GetArt() {
+std::shared_ptr<const ElfImage> ElfSymbolCache::GetArt() {
     return Get(g_art_image, kArtLibraryName);
 }
 
-const ElfImage *ElfSymbolCache::GetLibBinder() {
+std::shared_ptr<const ElfImage> ElfSymbolCache::GetLibBinder() {
     return Get(g_binder_image, kBinderLibraryName);
 }
 
-const ElfImage *ElfSymbolCache::GetLinker() {
+std::shared_ptr<const ElfImage> ElfSymbolCache::GetLinker() {
     return Get(g_linker_image, kLinkerPath);
 }
 
@@ -90,9 +75,16 @@ bool ElfSymbolCache::ClearCache(const ElfImage *image_to_clear) {
 }
 
 void ElfSymbolCache::ClearCache() {
-    Clear(g_art_image);
-    Clear(g_binder_image);
-    Clear(g_linker_image);
+    // Lock in a fixed order so initialization cannot interleave with the all-cache reset.
+    std::lock_guard<std::mutex> art_lock(g_art_image.mutex);
+    std::lock_guard<std::mutex> binder_lock(g_binder_image.mutex);
+    std::lock_guard<std::mutex> linker_lock(g_linker_image.mutex);
+    std::atomic_store_explicit(
+        &g_art_image.image, std::shared_ptr<const ElfImage>{}, std::memory_order_release);
+    std::atomic_store_explicit(
+        &g_binder_image.image, std::shared_ptr<const ElfImage>{}, std::memory_order_release);
+    std::atomic_store_explicit(
+        &g_linker_image.image, std::shared_ptr<const ElfImage>{}, std::memory_order_release);
 }
 
 }  // namespace vector::native
