@@ -244,11 +244,13 @@ object ConfigCache {
       val unloadable = mutableMapOf<String, Int>()
 
       val enabledRows = ModuleDatabase.enabledModuleRows()
+      // lspd is managed by the framework itself and has no APK or per-user package state to resolve.
+      val packageRows = enabledRows.filter { it.packageName != "lspd" }
       // User enumeration is one Binder round trip per rebuild, not one per enabled module. The
       // snapshot is immutable for this rebuild and is also the boundary for per-user module state.
-      val users = if (enabledRows.isEmpty()) emptyList() else userManager?.getRealUsers() ?: emptyList()
+      val users = if (packageRows.isEmpty()) emptyList() else userManager?.getRealUsers() ?: emptyList()
       val sortedUsers = users.sortedBy { it.id }
-      if (enabledRows.isNotEmpty() && users.isEmpty()) {
+      if (packageRows.isNotEmpty() && users.isEmpty()) {
         Log.w(TAG, "No users available; skipping this rebuild rather than assuming nothing exists")
         return false
       }
@@ -256,13 +258,13 @@ object ConfigCache {
       // MATCH_UNINSTALLED_PACKAGES is intentional: the caller distinguishes known-but-uninstalled
       // packages from packages that have disappeared altogether using FLAG_INSTALLED below.
       val packageInfoByUser: Map<Int, Map<String, android.content.pm.PackageInfo>> =
-          if (enabledRows.isEmpty()) {
+          if (packageRows.isEmpty()) {
             emptyMap()
           } else {
             runCatching {
                   packageManager?.getPackageInfoSnapshotForUsers(
                       sortedUsers.map { it.id },
-                      enabledRows.mapTo(mutableSetOf()) { it.packageName },
+                      packageRows.mapTo(mutableSetOf()) { it.packageName },
                       MATCH_ALL_FLAGS)
                 }
                 .getOrElse {
@@ -271,7 +273,7 @@ object ConfigCache {
                 } ?: return false
           }
 
-      enabledRows.forEach { row ->
+      packageRows.forEach { row ->
         val pkgName = row.packageName
         var apkPath = row.apkPath
         if (pkgName == "lspd") return@forEach
