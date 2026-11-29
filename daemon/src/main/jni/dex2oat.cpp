@@ -48,11 +48,11 @@ bool BindMountReadOnly(const char *source, const char *target) {
     return true;
 }
 
-void UnmountIfMounted(const char *target) {
-    if (!target || !target[0]) return;
-    if (umount(target) != 0 && errno != EINVAL && errno != ENOENT) {
-        PLOGE("unmount %s", target);
-    }
+bool UnmountIfMounted(const char *target) {
+    if (!target || !target[0]) return true;
+    if (umount(target) == 0 || errno == EINVAL || errno == ENOENT) return true;
+    PLOGE("unmount %s", target);
+    return false;
 }
 }  // namespace
 
@@ -110,7 +110,9 @@ extern "C" JNIEXPORT void JNICALL Java_org_aevix_daemon_env_Dex2OatServer_doMoun
             if (!targets[i] || !targets[i][0] || !sources[i]) continue;
             if (!BindMountReadOnly(sources[i], targets[i])) {
                 for (size_t j = i; j > 0; --j) {
-                    if (mounted[j - 1]) UnmountIfMounted(targets[j - 1]);
+                    if (mounted[j - 1] && !UnmountIfMounted(targets[j - 1])) {
+                        LOGE("failed to roll back dex2oat mount %s", targets[j - 1]);
+                    }
                 }
                 _exit(1);
             }
@@ -119,7 +121,11 @@ extern "C" JNIEXPORT void JNICALL Java_org_aevix_daemon_env_Dex2OatServer_doMoun
         execlp("resetprop", "resetprop", "--delete", "dalvik.vm.dex2oat-flags", nullptr);
     } else {
         LOGI("Disable dex2oat wrapper");
-        for (const char *target : targets) UnmountIfMounted(target);
+        bool unmount_ok = true;
+        for (const char *target : targets) {
+            if (!UnmountIfMounted(target)) unmount_ok = false;
+        }
+        if (!unmount_ok) _exit(1);
         execlp("resetprop", "resetprop", "dalvik.vm.dex2oat-flags", "--inline-max-code-units=0",
                nullptr);
     }
