@@ -30,10 +30,21 @@ namespace {
  * which is a handle to the original, un-hooked method.
  */
 struct HookItem {
-    // Callbacks are stored in multimaps, keyed by priority.
-    // std::greater<> ensures that higher priority numbers are processed first.
-    std::multimap<jint, jobject, std::greater<>> legacy_callbacks;
-    std::multimap<jint, jobject, std::greater<>> modern_callbacks;
+    struct CallbackEntry {
+        jint priority;
+        jobject callback;
+    };
+    using CallbackList = std::vector<CallbackEntry>;
+
+    CallbackList legacy_callbacks;
+    CallbackList modern_callbacks;
+
+    static void InsertCallback(CallbackList &callbacks, jint priority, jobject callback) {
+        const auto position = std::upper_bound(
+            callbacks.begin(), callbacks.end(), priority,
+            [](jint value, const CallbackEntry &entry) { return value > entry.priority; });
+        callbacks.insert(position, {priority, callback});
+    }
 
     jobjectArray cached_snapshot = nullptr;
     jclass cached_snapshot_type = nullptr;
@@ -380,9 +391,9 @@ AEVIX_DEF_NATIVE_METHOD(jboolean, HookBridge, hookMethod, jboolean useModernApi,
     jobject global_callback = env->NewGlobalRef(callback);
     if (!global_callback) return JNI_FALSE;
     if (useModernApi) {
-        hook_item->modern_callbacks.emplace(priority, global_callback);
+        HookItem::InsertCallback(hook_item->modern_callbacks, priority, global_callback);
     } else {
-        hook_item->legacy_callbacks.emplace(priority, global_callback);
+        HookItem::InsertCallback(hook_item->legacy_callbacks, priority, global_callback);
     }
     hook_item->ClearSnapshot(env);
     return JNI_TRUE;
@@ -406,13 +417,11 @@ AEVIX_DEF_NATIVE_METHOD(jboolean, HookBridge, unhookMethod, jboolean useModernAp
     // Lock to safely modify the callback list.
     lsplant::JNIMonitor monitor(env, backup);
 
-    // Select the correct multimap
     auto &callbacks = useModernApi ? hook_item->modern_callbacks : hook_item->legacy_callbacks;
 
-    // Find the callback by comparing the jobject directly.
     for (auto i = callbacks.begin(); i != callbacks.end(); ++i) {
-        if (env->IsSameObject(i->second, callback)) {
-            env->DeleteGlobalRef(i->second);  // Clean up the global reference.
+        if (env->IsSameObject(i->callback, callback)) {
+            env->DeleteGlobalRef(i->callback);
             callbacks.erase(i);
             hook_item->ClearSnapshot(env);
             return JNI_TRUE;
@@ -457,18 +466,17 @@ AEVIX_DEF_NATIVE_METHOD(jboolean, HookBridge, replaceCallback, jboolean useModer
     auto &callbacks = useModernApi ? hook_item->modern_callbacks : hook_item->legacy_callbacks;
 
     for (auto i = callbacks.begin(); i != callbacks.end(); ++i) {
-        if (!env->IsSameObject(i->second, oldCallback)) continue;
+        if (!env->IsSameObject(i->callback, oldCallback)) continue;
 
         auto replacement = env->NewGlobalRef(newCallback);
-        // Nothing has been changed yet, so the caller's hook is still whatever it was.
         if (!replacement) return JNI_FALSE;
 
-        env->DeleteGlobalRef(i->second);
-        if (i->first == newPriority) {
-            i->second = replacement;
+        env->DeleteGlobalRef(i->callback);
+        if (i->priority == newPriority) {
+            i->callback = replacement;
         } else {
             callbacks.erase(i);
-            callbacks.emplace(newPriority, replacement);
+            HookItem::InsertCallback(callbacks, newPriority, replacement);
         }
         hook_item->ClearSnapshot(env);
         return JNI_TRUE;
@@ -1022,14 +1030,14 @@ AEVIX_DEF_NATIVE_METHOD(jobjectArray, HookBridge, callbackSnapshot, jclass callb
     };
 
     jsize i = 0;
-    for (const auto &callback_pair : hook_item->modern_callbacks) {
-        env->SetObjectArrayElement(modern, i++, callback_pair.second);
+    for (const auto &callback : hook_item->modern_callbacks) {
+        env->SetObjectArrayElement(modern, i++, callback.callback);
         if (env->ExceptionCheck()) return fail_snapshot();
     }
 
     i = 0;
-    for (const auto &callback_pair : hook_item->legacy_callbacks) {
-        env->SetObjectArrayElement(legacy, i++, callback_pair.second);
+    for (const auto &callback : hook_item->legacy_callbacks) {
+        env->SetObjectArrayElement(legacy, i++, callback.callback);
         if (env->ExceptionCheck()) return fail_snapshot();
     }
 
