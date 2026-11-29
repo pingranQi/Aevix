@@ -263,7 +263,7 @@ fun IPackageManager.getPackageInfoSnapshotForUsers(
     val infos =
         getInstalledPackagesReflect(flagParam, userId)
             ?: throw IllegalStateException("No package list for user $userId")
-    val packages = HashMap<String, PackageInfo>(infos.size)
+    val packages = HashMap<String, PackageInfo>(minOf(infos.size, packageNames.size))
     infos.forEach { pkg ->
       if (pkg.packageName !in packageNames) return@forEach
       val info = pkg.applicationInfo ?: return@forEach
