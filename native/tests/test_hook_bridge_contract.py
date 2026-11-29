@@ -49,8 +49,8 @@ assert "NewLocalRef(hook_item->cached_snapshot)" in source
 assert "NewGlobalRef(res)" in source
 assert source.count("hook_item->ClearSnapshot(env);") >= 4
 
-# Compact callback storage keeps priority order stable while avoiding one tree-node allocation
-# per registered callback.
+# Callback registration appends cheaply; priority sorting is deferred until snapshot creation.
 assert "using CallbackList = std::vector<CallbackEntry>;" in source
-assert "std::upper_bound(" in source
-assert source.count("HookItem::InsertCallback(") >= 3
+assert "callbacks.push_back({priority, global_callback});" in source
+assert "if (!hook_item->callbacks_sorted)" in source
+assert source.count("std::stable_sort(") >= 2
