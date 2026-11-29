@@ -113,7 +113,8 @@ private:
     // Parses the main ELF headers from a given header pointer.
     void parseHeaders(ElfW(Ehdr) * header);
     // Decompresses the .gnu_debugdata section if it exists.
-    bool decompressGnuDebugData();
+    bool decompressGnuDebugData() const;
+    void parseDebugDataHeaders() const;
 
     // Looks up a symbol offset using the ELF hash table.
     ElfW(Addr) elfLookup(std::string_view name, uint32_t hash) const;
@@ -168,11 +169,11 @@ private:
     uint32_t *gnu_chain_ = nullptr;
 
     // For stripped binaries with .gnu_debugdata
-    std::string elf_debugdata_;
-    ElfW(Ehdr) *header_debugdata_ = nullptr;
-    ElfW(Sym) *symtab_start_ = nullptr;
-    ElfW(Off) symtab_count_ = 0;
-    const char *symtab_str_start_ = nullptr;
+    mutable std::string elf_debugdata_;
+    mutable ElfW(Ehdr) *header_debugdata_ = nullptr;
+    mutable ElfW(Sym) *symtab_start_ = nullptr;
+    mutable ElfW(Off) symtab_count_ = 0;
+    mutable const char *symtab_str_start_ = nullptr;
 
     struct SymbolEntry {
         std::string_view name;
