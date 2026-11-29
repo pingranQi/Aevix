@@ -315,9 +315,6 @@ ElfW(Addr) ElfImage::elfLookup(std::string_view name, uint32_t hash) const {
 void ElfImage::ensureDebugDataInitialized() const {
     std::call_once(debugdata_once_, [this] {
         auto *self = const_cast<ElfImage *>(this);
-        if (self->symtab_start_ != nullptr && self->symtab_str_start_ != nullptr) {
-            return;
-        }
         if (self->decompressGnuDebugData()) {
             self->header_debugdata_ = PtrOffset<ElfW(Ehdr) *>(self->elf_debugdata_.data(), 0);
             self->parseHeaders(self->header_debugdata_);
