@@ -89,9 +89,14 @@ internal abstract class BaseInvoker<T : Invoker<T, U>, U : Executable>(
                 val allModernHooks = snapshots[0] as Array<AevixHookRecord>
                 val legacyHooks = snapshots[1]
 
-                // Filter hooks to respect the maxPriority requested by the module
+                // FULL/common invocations reuse the immutable callback snapshot. Allocate a
+                // filtered array only when the requested priority actually excludes a hook.
                 val filteredHooks =
-                    allModernHooks.filter { it.priority <= currentType.maxPriority }.toTypedArray()
+                    if (allModernHooks.all { it.priority <= currentType.maxPriority }) {
+                        allModernHooks
+                    } else {
+                        allModernHooks.filter { it.priority <= currentType.maxPriority }.toTypedArray()
+                    }
 
                 // Chain#proceed is documented to throw whatever the original executable threw, so
                 // the reflective wrapper comes off here rather than at the public boundary.
