@@ -72,27 +72,31 @@ object ModuleDatabase {
     val names = packageNames.distinct().filter { it != "lspd" }
     if (names.isEmpty()) return mutableListOf()
 
-    val placeholders = names.joinToString(",") { "?" }
     val result = mutableListOf<ModuleScopeEntry>()
-    dbHelper.readableDatabase
-        .query(
-            "scope INNER JOIN modules ON scope.mid = modules.mid",
-            arrayOf("modules.module_pkg_name", "app_pkg_name", "user_id"),
-            "modules.module_pkg_name IN ($placeholders)",
-            names.toTypedArray(),
-            null,
-            null,
-            null)
-        .use { cursor ->
-          while (cursor.moveToNext()) {
-            result.add(
-                ModuleScopeEntry().apply {
-                  modulePackage = cursor.getString(0)
-                  packageName = cursor.getString(1)
-                  userId = cursor.getInt(2)
-                })
+    val database = dbHelper.readableDatabase
+    // Stay below SQLite's bind-parameter limit even on devices with unusually many modules.
+    names.chunked(400).forEach { batch ->
+      val placeholders = batch.joinToString(",") { "?" }
+      database
+          .query(
+              "scope INNER JOIN modules ON scope.mid = modules.mid",
+              arrayOf("modules.module_pkg_name", "app_pkg_name", "user_id"),
+              "modules.module_pkg_name IN ($placeholders)",
+              batch.toTypedArray(),
+              null,
+              null,
+              null)
+          .use { cursor ->
+            while (cursor.moveToNext()) {
+              result.add(
+                  ModuleScopeEntry().apply {
+                    modulePackage = cursor.getString(0)
+                    packageName = cursor.getString(1)
+                    userId = cursor.getInt(2)
+                  })
+            }
           }
-        }
+    }
     return result
   }
 
