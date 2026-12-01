@@ -58,7 +58,7 @@ object Dex2OatServer {
   /** API 29+ FileObserver multi-path constructor; API 27/28 are rejected by the installer. */
   private object SelinuxObserver :
       FileObserver(SELINUX_NODES.map(::File), FileObserver.CLOSE_WRITE) {
-    override fun onEvent(event: Int, path: String?) = onSelinuxEvent()
+    override fun onEvent(event: Int, path: String?) = Dex2OatServer.onSelinuxEvent()
   }
 
   private fun onSelinuxEvent() {
