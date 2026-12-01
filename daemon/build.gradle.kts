@@ -28,6 +28,7 @@ plugins {
 
 android {
   defaultConfig {
+    minSdk = 29 // Android 10 (Q) is the minimum supported platform.
     buildConfigField(
         "String",
         "DEFAULT_MANAGER_PACKAGE_NAME",

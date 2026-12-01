@@ -108,6 +108,18 @@ fi
 VERSION=$(grep_prop version "${TMPDIR}/module.prop")
 ui_print "- Aevix version ${VERSION}"
 
+# Aevix requires ART/APEX dex2oat paths and API 29 FileObserver semantics.
+DEVICE_API=$(getprop ro.build.version.sdk)
+case "$DEVICE_API" in
+  ''|*[!0-9]*)
+    abort "! Unable to determine Android API level"
+    ;;
+esac
+if [ "$DEVICE_API" -lt 29 ]; then
+    abort "! Android 10 (API 29) or newer is required; detected API $DEVICE_API"
+fi
+ui_print "- Android API $DEVICE_API supported"
+
 # Disable existing LSPosed installation
 LSPOSED_DIR="/data/adb/modules/zygisk_lsposed"
 if [ -d "$LSPOSED_DIR" ]; then
@@ -143,23 +155,17 @@ mkdir -p "$MODPATH/zygisk"
 
 extract_xz "lib/$ABI/libzygisk.so" "$MODPATH/zygisk" "${ABI}.so"
 
-if [ "$API" -ge 29 ]; then
-    ui_print "- Extracting dex2oat binaries"
-    mkdir -p "$MODPATH/bin"
+# Keep dex2oat-flags out of the global property area on every supported API.
+# The wrapper adds --inline-max-code-units=0 to dex2oat's argv only while compiling.
+ui_print "- Extracting dex2oat wrapper"
+mkdir -p "$MODPATH/bin"
+extract_xz "bin/$ABI/dex2oat" "$MODPATH/bin" "dex2oat64"
+extract_xz "bin/$ABI/liboat_hook.so" "$MODPATH/bin" "liboat_hook64.so"
 
-    # The daemon resolves these two by name, so the 64 suffix stays even now that there is
-    # nothing to tell them apart from.
-    extract_xz "bin/$ABI/dex2oat" "$MODPATH/bin" "dex2oat64"
-    extract_xz "bin/$ABI/liboat_hook.so" "$MODPATH/bin" "liboat_hook64.so"
-
-    ui_print "- Patching binaries for anti-detection"
-    DEV_PATH=$(tr -dc 'a-z0-9' </dev/urandom | head -c 32)
-    # Patch only if the file successfully exists
-    [ -f "$MODPATH/daemon.apk" ] && sed -i "s/5291374ceda0aef7c5d86cd2a4f6a3ac/$DEV_PATH/g" "$MODPATH/daemon.apk"
-    [ -f "$MODPATH/bin/dex2oat64" ] && sed -i "s/5291374ceda0aef7c5d86cd2a4f6a3ac/$DEV_PATH/" "$MODPATH/bin/dex2oat64"
-else
-    extract "$ZIPFILE" 'system.prop' "$MODPATH"
-fi
+ui_print "- Randomizing dex2oat wrapper socket"
+DEV_PATH=$(tr -dc 'a-z0-9' </dev/urandom | head -c 32)
+[ -f "$MODPATH/daemon.apk" ] && sed -i "s/5291374ceda0aef7c5d86cd2a4f6a3ac/$DEV_PATH/g" "$MODPATH/daemon.apk"
+[ -f "$MODPATH/bin/dex2oat64" ] && sed -i "s/5291374ceda0aef7c5d86cd2a4f6a3ac/$DEV_PATH/" "$MODPATH/bin/dex2oat64"
 
 ui_print "- Setting permissions"
 set_perm_recursive "$MODPATH" 0 0 0755 0644

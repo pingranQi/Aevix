@@ -192,8 +192,13 @@ int main(int argc, char **argv) {
     // Logic: [linker] [/proc/self/fd/stock_fd] [original_args...] [--inline-max-code-units=0]
     std::vector<const char *> exec_argv;
 
+    // Android 10+ runtime linker is exposed through the runtime APEX.
     const char *linker_path =
         LP_SELECT("/apex/com.android.runtime/bin/linker", "/apex/com.android.runtime/bin/linker64");
+    if (access(linker_path, X_OK) != 0) {
+        PLOGE("no executable Android runtime APEX linker found at %s", linker_path);
+        return 2;
+    }
 
     char stock_fd_path[64];
     std::snprintf(stock_fd_path, sizeof(stock_fd_path), "/proc/self/fd/%d", stock_fd);

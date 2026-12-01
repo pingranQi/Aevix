@@ -55,33 +55,10 @@ object Dex2OatServer {
   /** The nodes whose writes mean the SELinux state this daemon depends on may have moved. */
   private val SELINUX_NODES = listOf("/sys/fs/selinux/enforce", "/sys/fs/selinux/policy")
 
-  /**
-   * Watches [SELINUX_NODES] on every release this daemon runs on.
-   *
-   * `FileObserver(List<File>, int)` is API 29 and the minimum here is 27, where the only
-   * constructors are the single-path ones -- deprecated in 29 precisely because they were replaced
-   * by these. So below 29 this is one observer per node, and `stopWatching` has to reach all of
-   * them, which is why the two live behind an object rather than being a `FileObserver` itself.
-   */
-  private object SelinuxObserver {
-    private val observers: List<FileObserver> =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-          listOf(
-              object : FileObserver(SELINUX_NODES.map(::File), FileObserver.CLOSE_WRITE) {
-                override fun onEvent(event: Int, path: String?) = onSelinuxEvent()
-              })
-        } else {
-          SELINUX_NODES.map { node ->
-            @Suppress("DEPRECATION")
-            object : FileObserver(node, FileObserver.CLOSE_WRITE) {
-              override fun onEvent(event: Int, path: String?) = onSelinuxEvent()
-            }
-          }
-        }
-
-    fun startWatching() = observers.forEach(FileObserver::startWatching)
-
-    fun stopWatching() = observers.forEach(FileObserver::stopWatching)
+  /** API 29+ FileObserver multi-path constructor; API 27/28 are rejected by the installer. */
+  private object SelinuxObserver :
+      FileObserver(SELINUX_NODES.map(::File), FileObserver.CLOSE_WRITE) {
+    override fun onEvent(event: Int, path: String?) = Dex2OatServer.onSelinuxEvent()
   }
 
   private fun onSelinuxEvent() {
@@ -123,13 +100,14 @@ object Dex2OatServer {
   }
 
   init {
-    // Android 10 vs 11+ path differences
     if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+      // Android 10: ART still lives in the runtime APEX.
       checkAndAddDex2Oat("/apex/com.android.runtime/bin/dex2oat")
       checkAndAddDex2Oat("/apex/com.android.runtime/bin/dex2oatd")
       checkAndAddDex2Oat("/apex/com.android.runtime/bin/dex2oat64")
       checkAndAddDex2Oat("/apex/com.android.runtime/bin/dex2oatd64")
     } else {
+      // Android 11+: ART compiler binaries live in the ART APEX.
       checkAndAddDex2Oat("/apex/com.android.art/bin/dex2oat32")
       checkAndAddDex2Oat("/apex/com.android.art/bin/dex2oatd32")
       checkAndAddDex2Oat("/apex/com.android.art/bin/dex2oat64")

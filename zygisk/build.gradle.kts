@@ -68,6 +68,7 @@ android {
     namespace = "org.aevix"
 
     defaultConfig {
+        minSdk = 29 // Android 10 (Q) is the minimum supported platform.
         // D8 global synthetics such as RecordTag may be emitted in secondary DEX files.
         // The framework loader is single-DEX, so merge the final APK DEX set during packaging.
         multiDexEnabled = true
