@@ -192,8 +192,19 @@ int main(int argc, char **argv) {
     // Logic: [linker] [/proc/self/fd/stock_fd] [original_args...] [--inline-max-code-units=0]
     std::vector<const char *> exec_argv;
 
+    // Android 10+ exposes the linker through the runtime APEX; Android 8.1/9
+    // still use /system/bin/linker{,64}. Prefer the APEX path when it exists.
     const char *linker_path =
+        LP_SELECT("/system/bin/linker", "/system/bin/linker64");
+    const char *apex_linker_path =
         LP_SELECT("/apex/com.android.runtime/bin/linker", "/apex/com.android.runtime/bin/linker64");
+    if (access(apex_linker_path, X_OK) == 0) {
+        linker_path = apex_linker_path;
+    }
+    if (access(linker_path, X_OK) != 0) {
+        PLOGE("no executable Android dynamic linker found at %s", linker_path);
+        return 2;
+    }
 
     char stock_fd_path[64];
     std::snprintf(stock_fd_path, sizeof(stock_fd_path), "/proc/self/fd/%d", stock_fd);
