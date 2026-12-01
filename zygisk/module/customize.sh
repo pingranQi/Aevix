@@ -108,6 +108,18 @@ fi
 VERSION=$(grep_prop version "${TMPDIR}/module.prop")
 ui_print "- Aevix version ${VERSION}"
 
+# Aevix requires ART/APEX dex2oat paths and API 29 FileObserver semantics.
+DEVICE_API=$(getprop ro.build.version.sdk)
+case "$DEVICE_API" in
+  ''|*[!0-9]*)
+    abort "! Unable to determine Android API level"
+    ;;
+esac
+if [ "$DEVICE_API" -lt 29 ]; then
+    abort "! Android 10 (API 29) or newer is required; detected API $DEVICE_API"
+fi
+ui_print "- Android API $DEVICE_API supported"
+
 # Disable existing LSPosed installation
 LSPOSED_DIR="/data/adb/modules/zygisk_lsposed"
 if [ -d "$LSPOSED_DIR" ]; then
