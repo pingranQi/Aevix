@@ -62,6 +62,7 @@ android {
     }
 
     defaultConfig {
+        minSdk = 29 // Android 10 (Q) is the minimum supported platform.
         applicationId = defaultManagerPackageName
         // Which build this manager is: the repository on CI, the machine when built locally from
         // a modified tree, and the short commit either way. See GitCommitHashValueSource.
