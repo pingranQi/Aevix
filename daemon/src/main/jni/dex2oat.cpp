@@ -130,8 +130,9 @@ extern "C" JNIEXPORT void JNICALL Java_org_aevix_daemon_env_Dex2OatServer_doMoun
             if (!UnmountIfMounted(target)) unmount_ok = false;
         }
         if (!unmount_ok) _exit(1);
-        execlp("resetprop", "resetprop", "dalvik.vm.dex2oat-flags", "--inline-max-code-units=0",
-               nullptr);
+        // Never restore a globally visible compiler property. The wrapper owns the
+        // per-invocation flag, including when it is later disabled for SELinux compatibility.
+        execlp("resetprop", "resetprop", "--delete", "dalvik.vm.dex2oat-flags", nullptr);
     }
 
     PLOGE("exec resetprop");
