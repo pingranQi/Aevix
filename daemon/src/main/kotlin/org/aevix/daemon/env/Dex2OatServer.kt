@@ -123,17 +123,31 @@ object Dex2OatServer {
   }
 
   init {
-    // Android 10 vs 11+ path differences
-    if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
-      checkAndAddDex2Oat("/apex/com.android.runtime/bin/dex2oat")
-      checkAndAddDex2Oat("/apex/com.android.runtime/bin/dex2oatd")
-      checkAndAddDex2Oat("/apex/com.android.runtime/bin/dex2oat64")
-      checkAndAddDex2Oat("/apex/com.android.runtime/bin/dex2oatd64")
-    } else {
-      checkAndAddDex2Oat("/apex/com.android.art/bin/dex2oat32")
-      checkAndAddDex2Oat("/apex/com.android.art/bin/dex2oatd32")
-      checkAndAddDex2Oat("/apex/com.android.art/bin/dex2oat64")
-      checkAndAddDex2Oat("/apex/com.android.art/bin/dex2oatd64")
+    when {
+      Build.VERSION.SDK_INT == Build.VERSION_CODES.Q -> {
+        // Android 10: ART still lives in the runtime APEX.
+        checkAndAddDex2Oat("/apex/com.android.runtime/bin/dex2oat")
+        checkAndAddDex2Oat("/apex/com.android.runtime/bin/dex2oatd")
+        checkAndAddDex2Oat("/apex/com.android.runtime/bin/dex2oat64")
+        checkAndAddDex2Oat("/apex/com.android.runtime/bin/dex2oatd64")
+      }
+      Build.VERSION.SDK_INT < Build.VERSION_CODES.Q -> {
+        // Android 8.1/9: ART compiler binaries are in /system/bin, not an APEX.
+        // Probe all conventional ABI names; ELF class chooses the correct wrapper slot.
+        checkAndAddDex2Oat("/system/bin/dex2oat")
+        checkAndAddDex2Oat("/system/bin/dex2oatd")
+        checkAndAddDex2Oat("/system/bin/dex2oat32")
+        checkAndAddDex2Oat("/system/bin/dex2oatd32")
+        checkAndAddDex2Oat("/system/bin/dex2oat64")
+        checkAndAddDex2Oat("/system/bin/dex2oatd64")
+      }
+      else -> {
+        // Android 11+: ART moved to its own APEX.
+        checkAndAddDex2Oat("/apex/com.android.art/bin/dex2oat32")
+        checkAndAddDex2Oat("/apex/com.android.art/bin/dex2oatd32")
+        checkAndAddDex2Oat("/apex/com.android.art/bin/dex2oat64")
+        checkAndAddDex2Oat("/apex/com.android.art/bin/dex2oatd64")
+      }
     }
 
     openDex2oat(4, "/data/adb/modules/zygisk_vector/bin/liboat_hook32.so")
