@@ -129,10 +129,10 @@ int main(int argc, char **argv) {
     // Prepare Unix domain socket address (Abstract Namespace)
     struct sockaddr_un sock = {};
     sock.sun_family = AF_UNIX;
-    // sock.sun_path[0] is already \0, so we copy name into sun_path + 1
+    // sock.sun_path[0] is already \\0, so we copy name into sun_path + 1
     std::strncpy(sock.sun_path + 1, kSockName, sizeof(sock.sun_path) - 2);
 
-    // Abstract socket length: family + leading \0 + string length
+    // Abstract socket length: family + leading \\0 + string length
     socklen_t len = sizeof(sock.sun_family) + strlen(kSockName) + 1;
 
     // 1. Get original dex2oat binary FD
@@ -186,10 +186,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    LOGD("sock: %s stock_fd: %d", sock.sun_path + 1, stock_fd);
-
-    // Prepare arguments for execve
-    // Logic: [linker] [/proc/self/fd/stock_fd] [original_args...] [--inline-max-code-units=0]
+    // Prepare arguments for execve.
     std::vector<const char *> exec_argv;
 
     // Android 10+ runtime linker is exposed through the runtime APEX.
@@ -206,26 +203,29 @@ int main(int argc, char **argv) {
     exec_argv.push_back(linker_path);
     exec_argv.push_back(stock_fd_path);
 
-    // Append original arguments starting from argv[1]
+    // Append original arguments starting from argv[1].
     for (int i = 1; i < argc; ++i) {
         exec_argv.push_back(argv[i]);
     }
 
-    // Append hooking flags to disable inline, which is our purpose of this wrapper, since we cannot
-    // hook inlined target methods.
+    // Android 10+ ART supports this option. It prevents dex2oat from writing its complete
+    // invocation (including our inline limit) into the OAT/ODEX key-value store.
+    exec_argv.push_back("--avoid-storing-invocation");
+
+    // Disable inlining so hooked methods remain available to the runtime hooker.
     exec_argv.push_back("--inline-max-code-units=0");
     exec_argv.push_back(nullptr);
 
-    // Setup Environment variables
-    // Clear LD_LIBRARY_PATH to let the linker use internal config
+    // Setup Environment variables.
+    // Clear LD_LIBRARY_PATH to let the linker use internal config.
     unsetenv("LD_LIBRARY_PATH");
 
-    // Set LD_PRELOAD to point to the hooker library FD
+    // Set LD_PRELOAD to point to the hooker library FD.
     std::string preload_val = "LD_PRELOAD=/proc/self/fd/" + std::to_string(hooker_fd);
     LOGD("Inject oat hook via %s", preload_val.data());
     setenv("LD_PRELOAD", ("/proc/self/fd/" + std::to_string(hooker_fd)).c_str(), 1);
 
-    // Pass original argv[0] as DEX2OAT_CMD
+    // Pass original argv[0] as DEX2OAT_CMD.
     if (argv[0]) {
         setenv("DEX2OAT_CMD", argv[0], 1);
         LOGD("DEX2OAT_CMD set to %s", argv[0]);
@@ -233,10 +233,10 @@ int main(int argc, char **argv) {
 
     LOGI("Executing via linker: %s executing %s", linker_path, stock_fd_path);
 
-    // Perform the execution
+    // Perform the execution.
     execve(linker_path, const_cast<char *const *>(exec_argv.data()), environ);
 
-    // If we reach here, execve failed
+    // If we reach here, execve failed.
     PLOGE("execve failed");
     return 2;
 }
