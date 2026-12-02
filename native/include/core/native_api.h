@@ -92,8 +92,15 @@ using UnhookPltFunType = int (*)(void **handle);
 // YukiPLT function-import selectors. Values intentionally match YUKIPLT_C_SOURCE_* / TYPE_*.
 enum NativePltSource : uint32_t {
     kNativePltSourceJmprel = 1u << 0,
-    kNativePltSourceDynamic = 1u << 1,
-    kNativePltSourceAndroidPacked = 1u << 2,
+#if defined(__aarch64__) || defined(__x86_64__)
+    kNativePltSourceDynamic = 1u << 1,       // DT_RELA
+    kNativePltSourceAndroidPacked = 1u << 2, // DT_ANDROID_RELA (APS2)
+#else
+    kNativePltSourceDynamic = 1u << 3,       // DT_REL
+    kNativePltSourceAndroidPacked = 1u << 4, // DT_ANDROID_REL (APS2)
+#endif
+    kNativePltSourceRela = 1u << 1,
+    kNativePltSourceAndroidRelaPacked = 1u << 2,
     kNativePltSourceRel = 1u << 3,
     kNativePltSourceAndroidRelPacked = 1u << 4,
 };
