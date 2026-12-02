@@ -214,9 +214,10 @@ int HookPltBatch(const char *image, const NativePltBatchRequest *requests, size_
             const auto &request = requests[i];
             if (request.symbol == nullptr || request.symbol[0] == '\0' || request.replace == nullptr ||
                 request.backup == out_handle || request.relocationSources == 0 ||
-                request.relocationTypes == 0 ||
-                !SupportsFunctionImports(request.relocationSources))
+                request.relocationTypes == 0)
                 return YUKIPLT_C_INVALID_ARGUMENT;
+            if (!SupportsFunctionImports(request.relocationSources))
+                return YUKIPLT_C_UNSUPPORTED_FORMAT;
             yukiplt_c_function_request item{};
             item.target = YUKIPLT_C_FUNCTION_SELECTOR(request.symbol);
             item.target.sources = request.relocationSources;
@@ -258,6 +259,7 @@ int HookPltWithFallback(const char *image, const char *symbol, void *replace, vo
         *out_handle != nullptr ||
         (plt_status != YUKIPLT_C_SYMBOL_NOT_FOUND &&
          plt_status != YUKIPLT_C_UNSUPPORTED_RELOCATION &&
+         plt_status != YUKIPLT_C_UNSUPPORTED_FORMAT &&
          plt_status != YUKIPLT_C_NO_HASH_TABLE)) return plt_status;
 
     // Explicit opt-in only: inline fallback affects every caller of the resolved function.
