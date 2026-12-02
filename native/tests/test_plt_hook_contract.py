@@ -52,3 +52,6 @@ assert "YUKIPLT_C_TYPE_GLOB_DAT" in source
 assert "RTLD_NOLOAD" in source
 assert "RefreshPltRules();" in source
 assert ".version = 4" in source
+
+assert "loader_handle = loader_handle" in source
+assert "dlclose(owner->loader_handle)" in source
