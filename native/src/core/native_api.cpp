@@ -120,6 +120,7 @@ thread_local bool g_refreshing_plt_rules = false;
 
 bool EnsurePltRules() {
     if (g_plt_rules_initialized) return true;
+    if (!yukiplt_c_has_feature(YUKIPLT_C_FEATURE_RULES)) return false;
     const yukiplt_c_error error = yukiplt_c_rules_create(&g_plt_rules);
     if (error.code != YUKIPLT_C_SUCCESS) {
         LOGE("YukiPLT RuleSet creation failed: {}", yukiplt_c_error_name(error.code));
@@ -244,7 +245,10 @@ int HookPltBatch(const char *image, const NativePltBatchRequest *requests, size_
 
 int HookPltWithFallback(const char *image, const char *symbol, void *replace, void **backup,
                         uint32_t fallback_flags, void **out_handle) {
-    if ((fallback_flags & ~kNativePltAllowInlineFallback) != 0) return YUKIPLT_C_INVALID_ARGUMENT;
+    if (image == nullptr || image[0] == '\0' || symbol == nullptr || symbol[0] == '\0' ||
+        replace == nullptr || out_handle == nullptr || *out_handle != nullptr ||
+        backup == out_handle || (fallback_flags & ~kNativePltAllowInlineFallback) != 0)
+        return YUKIPLT_C_INVALID_ARGUMENT;
     const uint32_t sources = YUKIPLT_C_SOURCE_JMPREL | YUKIPLT_C_SOURCE_NATIVE_DYNAMIC |
                              YUKIPLT_C_SOURCE_NATIVE_ANDROID_PACKED;
     const int plt_status = HookPltFunction(image, symbol, replace, backup, sources,
