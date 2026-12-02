@@ -7,6 +7,7 @@
 #include <dobby.h>
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -88,6 +89,57 @@ using NativeOnModuleLoaded = void (*)(const char *name, void *handle);
 using HookPltFunType = int (*)(const char *image, const char *symbol, void *replace, void **backup, void **out_handle);
 using UnhookPltFunType = int (*)(void **handle);
 
+// YukiPLT function-import selectors. Values intentionally match YUKIPLT_C_SOURCE_* / TYPE_*.
+enum NativePltSource : uint32_t {
+    kNativePltSourceJmprel = 1u << 0,
+    kNativePltSourceDynamic = 1u << 1,
+    kNativePltSourceAndroidPacked = 1u << 2,
+    kNativePltSourceRel = 1u << 3,
+    kNativePltSourceAndroidRelPacked = 1u << 4,
+};
+enum NativePltType : uint32_t {
+    kNativePltTypeJumpSlot = 1u << 0,
+    kNativePltTypeGlobDat = 1u << 1,
+};
+enum NativePltFallback : uint32_t {
+    kNativePltNoInlineFallback = 0,
+    kNativePltAllowInlineFallback = 1u << 0,
+};
+enum NativePltImageMatch : uint32_t {
+    kNativePltImagePath = 1,
+    kNativePltImageBasename = 2,
+};
+struct NativePltBatchRequest {
+    const char *symbol;
+    void *replace;
+    void **backup;
+    uint32_t relocationSources;
+    uint32_t relocationTypes;
+};
+struct NativePltRuleConfig {
+    uint32_t structSize;
+    uint32_t imageMatch;
+    const char *imageName;
+    const char *symbol;
+    void *replace;
+    void **originals;
+    size_t originalCapacity;
+    uint32_t relocationSources;
+    uint32_t relocationTypes;
+};
+using HookPltFunctionFunType = int (*)(const char *image, const char *symbol, void *replace,
+                                       void **backup, uint32_t sources, uint32_t types,
+                                       void **out_handle);
+using HookPltBatchFunType = int (*)(const char *image, const NativePltBatchRequest *requests,
+                                    size_t count, void **out_handle);
+using HookPltWithFallbackFunType = int (*)(const char *image, const char *symbol, void *replace,
+                                           void **backup, uint32_t fallbackFlags,
+                                           void **out_handle);
+using AddPltRuleFunType = int (*)(const NativePltRuleConfig *config, uint64_t *out_rule_id);
+using RemovePltRuleFunType = int (*)(uint64_t rule_id);
+using RefreshPltRulesFunType = int (*)();
+using UnhookAllPltRulesFunType = int (*)();
+
 /**
  * @struct NativeAPIEntries
  * @brief A struct containing function pointers exposed to native modules.
@@ -98,6 +150,13 @@ struct NativeAPIEntries {
     UnhookFunType unhookFunc;  // Pointer to the function for inline unhooking.
     HookPltFunType hookPltFunc;  // Pointer to the function for PLT/GOT hooking.
     UnhookPltFunType unhookPltFunc;  // Pointer to the function for PLT/GOT unhooking.
+    HookPltFunctionFunType hookPltFunctionFunc;
+    HookPltBatchFunType hookPltBatchFunc;
+    HookPltWithFallbackFunType hookPltWithFallbackFunc;
+    AddPltRuleFunType addPltRuleFunc;
+    RemovePltRuleFunType removePltRuleFunc;
+    RefreshPltRulesFunType refreshPltRulesFunc;
+    UnhookAllPltRulesFunType unhookAllPltRulesFunc;
 };
 
 // NOTE: Module developers should not include the following INTERNAL definitions.
