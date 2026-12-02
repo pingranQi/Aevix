@@ -9,7 +9,7 @@ external = Path("external/CMakeLists.txt").read_text()
 native_cmake = Path("native/CMakeLists.txt").read_text()
 readme = Path("native/README.md").read_text()
 
-# Native API v3 is append-only: existing inline entry-point offsets stay unchanged.
+# Native API remains append-only: existing inline entry-point offsets stay unchanged.
 assert "using HookPltFunType" in header
 assert "using UnhookPltFunType" in header
 assert header.index("HookFunType hookFunc") < header.index("HookPltFunType hookPltFunc")
@@ -44,7 +44,7 @@ for symbol in (
     "yukiplt_c_hook_function(", "yukiplt_c_hook_functions(",
     "yukiplt_c_rules_add_function(", "yukiplt_c_rules_refresh(",
     "yukiplt_c_rules_remove(", "yukiplt_c_rules_unhook(",
-    "YUKIPLT_C_FEATURE_FUNCTION_IMPORTS", "YUKIPLT_C_FEATURE_REL_IMPORTS",
+    "YUKIPLT_C_FEATURE_FUNCTION_IMPORTS", "YUKIPLT_C_FEATURE_REL_IMPORTS", "YUKIPLT_C_FEATURE_RULES",
 ):
     assert symbol in source
 assert "YUKIPLT_C_SOURCE_NATIVE_ANDROID_PACKED" in source
