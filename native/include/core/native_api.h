@@ -84,6 +84,10 @@ using UnhookFunType = int (*)(void *func);
 // Callback function pointer that modules receive, invoked when any library is loaded.
 using NativeOnModuleLoaded = void (*)(const char *name, void *handle);
 
+// PLT/GOT hook API. image is an already-loaded soname, basename or exact path.
+using HookPltFunType = int (*)(const char *image, const char *symbol, void *replace, void **backup, void **out_handle);
+using UnhookPltFunType = int (*)(void **handle);
+
 /**
  * @struct NativeAPIEntries
  * @brief A struct containing function pointers exposed to native modules.
@@ -91,7 +95,9 @@ using NativeOnModuleLoaded = void (*)(const char *name, void *handle);
 struct NativeAPIEntries {
     uint32_t version;          // The version of this API struct.
     HookFunType hookFunc;      // Pointer to the function for inline  hooking.
-    UnhookFunType unhookFunc;  // Pointer to the function for unhooking.
+    UnhookFunType unhookFunc;  // Pointer to the function for inline unhooking.
+    HookPltFunType hookPltFunc;  // Pointer to the function for PLT/GOT hooking.
+    UnhookPltFunType unhookPltFunc;  // Pointer to the function for PLT/GOT unhooking.
 };
 
 // NOTE: Module developers should not include the following INTERNAL definitions.

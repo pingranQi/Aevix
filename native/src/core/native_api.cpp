@@ -2,6 +2,10 @@
 
 #include <sys/mman.h>
 
+#include <new>
+
+#include <yukiplt.h>
+
 #include <algorithm>
 #include <functional>
 #include <list>
@@ -98,6 +102,65 @@ std::unique_ptr<void, std::function<void(void *)>> g_api_page(
     });
 }  // namespace
 
+// Each opaque handle owns YukiPLT recovery state until unhook consumes it.
+struct PltHookOwner {
+    yukiplt_c_handle handle{};
+};
+
+namespace {
+
+int HookPlt(const char *image, const char *symbol, void *replace, void **backup,
+            void **out_handle) {
+    if (image == nullptr || symbol == nullptr || symbol[0] == '\0' || replace == nullptr ||
+        out_handle == nullptr || *out_handle != nullptr || backup == out_handle) {
+        return YUKIPLT_C_INVALID_ARGUMENT;
+    }
+
+    auto *owner = new (std::nothrow) PltHookOwner{};
+    if (owner == nullptr) return YUKIPLT_C_OUT_OF_MEMORY;
+
+    yukiplt_c_image target{};
+    yukiplt_c_error error = yukiplt_c_image_from_soname(image, &target);
+    if (error.code == YUKIPLT_C_SUCCESS) {
+        const yukiplt_c_selector selector = YUKIPLT_C_SELECTOR(symbol);
+        error = yukiplt_c_hook(&target, &selector, replace, backup, &owner->handle, nullptr);
+    }
+
+    // INDETERMINATE still owns recovery state; never discard that token.
+    if (owner->handle.token != 0) {
+        *out_handle = owner;
+    } else {
+        delete owner;
+    }
+
+    if (error.code != YUKIPLT_C_SUCCESS) {
+        LOGE("YukiPLT PLT hook failed for {}:{}: {}", image, symbol,
+             yukiplt_c_error_name(error.code));
+    }
+    return static_cast<int>(error.code);
+}
+
+int UnhookPlt(void **opaque_handle) {
+    if (opaque_handle == nullptr || *opaque_handle == nullptr) {
+        return YUKIPLT_C_INVALID_ARGUMENT;
+    }
+
+    auto *owner = static_cast<PltHookOwner *>(*opaque_handle);
+    const yukiplt_c_error error = yukiplt_c_unhook(&owner->handle, nullptr, 0);
+    // Success and IMAGE_INVALIDATED consume the token. All other failures retain it for retry.
+    if (owner->handle.token == 0) {
+        delete owner;
+        *opaque_handle = nullptr;
+    }
+
+    if (error.code != YUKIPLT_C_SUCCESS) {
+        LOGE("YukiPLT PLT unhook failed: {}", yukiplt_c_error_name(error.code));
+    }
+    return static_cast<int>(error.code);
+}
+
+}  // namespace
+
 // The read-only, statically available Native API entry points for modules.
 const NativeAPIEntries *g_native_api_entries = nullptr;
 
@@ -111,9 +174,11 @@ void InitializeApiEntries() {
         return;
     }
     auto *entries = new (g_api_page.get()) NativeAPIEntries{
-        .version = 2,
+        .version = 3,
         .hookFunc = &HookInline,
         .unhookFunc = &UnhookInline,
+        .hookPltFunc = &HookPlt,
+        .unhookPltFunc = &UnhookPlt,
     };
     if (mprotect(g_api_page.get(), 4096, PROT_READ) != 0) {
         PLOGE("Failed to mprotect API page to read-only");

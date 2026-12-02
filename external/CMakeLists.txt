@@ -59,6 +59,11 @@ if (ANDROID_ABI STREQUAL "arm64-v8a" OR ANDROID_ABI STREQUAL "armeabi-v7a")
     )
 endif ()
 
+set(YUKIPLT_LIBRARY_TYPE STATIC CACHE STRING "" FORCE)
+set(YUKIPLT_LTO OFF CACHE BOOL "" FORCE)
+set(YUKIPLT_RELEASE_OPTIMIZATION Oz CACHE STRING "" FORCE)
+add_subdirectory(yukiplt)
+
 add_subdirectory(dobby)
 add_subdirectory(fmt)
 

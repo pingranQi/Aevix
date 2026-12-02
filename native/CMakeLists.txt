@@ -42,6 +42,7 @@ target_compile_options(${PROJECT_NAME} PRIVATE -Wpedantic ${IGNORED_WARNINGS})
 set(AEVIX_NATIVE_LINK_LIBS
     dobby_static
     lsplant_static
+    yukiplt
     xz_static
     log
     fmt-header-only
