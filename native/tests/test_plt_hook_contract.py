@@ -47,7 +47,7 @@ for symbol in (
     "YUKIPLT_C_FEATURE_FUNCTION_IMPORTS", "YUKIPLT_C_FEATURE_REL_IMPORTS",
 ):
     assert symbol in source
-assert "YUKIPLT_C_SOURCE_ANDROID_PACKED" in source
+assert "YUKIPLT_C_SOURCE_NATIVE_ANDROID_PACKED" in source
 assert "YUKIPLT_C_TYPE_GLOB_DAT" in source
 assert "RTLD_NOLOAD" in source
 assert "RefreshPltRules();" in source
