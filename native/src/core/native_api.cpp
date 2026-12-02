@@ -112,7 +112,7 @@ namespace {
 int HookPlt(const char *image, const char *symbol, void *replace, void **backup,
             void **out_handle) {
     if (image == nullptr || symbol == nullptr || symbol[0] == '\0' || replace == nullptr ||
-        out_handle == nullptr || *out_handle != nullptr) {
+        out_handle == nullptr || *out_handle != nullptr || backup == out_handle) {
         return YUKIPLT_C_INVALID_ARGUMENT;
     }
 

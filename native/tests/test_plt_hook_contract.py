@@ -20,6 +20,7 @@ assert ".version = 3" in source
 assert "#include <yukiplt.h>" in source
 assert "yukiplt_c_image_from_soname" in source
 assert "yukiplt_c_hook(" in source
+assert "backup == out_handle" in source
 assert "yukiplt_c_unhook(" in source
 assert "owner->handle.token != 0" in source
 assert "if (owner->handle.token == 0)" in source
