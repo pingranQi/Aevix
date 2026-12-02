@@ -115,6 +115,7 @@ struct PltHookOwner {
 std::mutex g_plt_rules_mutex;
 yukiplt_c_rules g_plt_rules{};
 bool g_plt_rules_initialized = false;
+std::atomic<bool> g_plt_rules_suspended{false};
 thread_local bool g_refreshing_plt_rules = false;
 
 bool EnsurePltRules() {
@@ -320,6 +321,7 @@ int RefreshPltRules() {
     if (g_refreshing_plt_rules) return YUKIPLT_C_SUCCESS;
     std::lock_guard<std::mutex> lock(g_plt_rules_mutex);
     if (!g_plt_rules_initialized) return YUKIPLT_C_SUCCESS;
+    g_plt_rules_suspended.store(false, std::memory_order_release);
     g_refreshing_plt_rules = true;
     yukiplt_c_rule_report report{};
     const yukiplt_c_error error = yukiplt_c_rules_refresh(&g_plt_rules, &report);
@@ -337,6 +339,7 @@ int UnhookAllPltRules() {
     const yukiplt_c_error error = yukiplt_c_rules_unhook(&g_plt_rules, &report);
     DestroyRuleReport(&report);
     if (error.code == YUKIPLT_C_SUCCESS) {
+        g_plt_rules_suspended.store(true, std::memory_order_release);
         size_t removed = 0;
         (void)yukiplt_c_rules_prune_history(&g_plt_rules, &removed);
     }
@@ -482,7 +485,8 @@ inline static auto do_dlopen_hook =
 
     // do_dlopen has returned and the module callback lock is released. Re-enumerate
     // loaded images here so rules added by native_init also cover this load.
-    (void)RefreshPltRules();
+    if (!g_plt_rules_suspended.load(std::memory_order_acquire))
+        (void)RefreshPltRules();
     return handle;
 };
 
