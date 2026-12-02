@@ -110,6 +110,7 @@ struct PltHookOwner {
     Kind kind{Kind::kYukiPlt};
     yukiplt_c_handle handle{};
     void *inline_target{};
+    void *loader_handle{};  // Pins the image/dependency graph for an inline fallback.
 };
 
 std::mutex g_plt_rules_mutex;
@@ -266,15 +267,22 @@ int HookPltWithFallback(const char *image, const char *symbol, void *replace, vo
     void *loader_handle = dlopen(image, RTLD_NOW | RTLD_NOLOAD);
     if (loader_handle == nullptr) return plt_status;
     void *target = dlsym(loader_handle, symbol);
-    dlclose(loader_handle);
-    if (target == nullptr) return plt_status;
+    if (target == nullptr) {
+        dlclose(loader_handle);
+        return plt_status;
+    }
 
     auto *owner = new (std::nothrow) PltHookOwner{};
-    if (owner == nullptr) return YUKIPLT_C_OUT_OF_MEMORY;
+    if (owner == nullptr) {
+        dlclose(loader_handle);
+        return YUKIPLT_C_OUT_OF_MEMORY;
+    }
     owner->kind = PltHookOwner::Kind::kInline;
     owner->inline_target = target;
+    owner->loader_handle = loader_handle;
     const int inline_status = HookInline(target, replace, backup);
     if (inline_status != 0) {
+        dlclose(loader_handle);
         delete owner;
         return inline_status;
     }
@@ -359,6 +367,7 @@ int UnhookPlt(void **opaque_handle) {
     if (owner->kind == PltHookOwner::Kind::kInline) {
         const int status = UnhookInline(owner->inline_target);
         if (status == 0) {
+            if (owner->loader_handle != nullptr) dlclose(owner->loader_handle);
             delete owner;
             *opaque_handle = nullptr;
         }
