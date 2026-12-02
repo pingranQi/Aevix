@@ -14,7 +14,7 @@ assert "using HookPltFunType" in header
 assert "using UnhookPltFunType" in header
 assert header.index("HookFunType hookFunc") < header.index("HookPltFunType hookPltFunc")
 assert header.index("UnhookFunType unhookFunc") < header.index("UnhookPltFunType unhookPltFunc")
-assert ".version = 3" in source
+assert ".version = 4" in source
 
 # PLT hooks use YukiPLT C ABI and retain indeterminate recovery handles.
 assert "#include <yukiplt.h>" in source
@@ -32,3 +32,23 @@ assert "set(YUKIPLT_LIBRARY_TYPE STATIC" in external
 assert "set(YUKIPLT_LTO OFF" in external
 assert "    yukiplt" in native_cmake
 assert "Native API v3" in readme
+
+
+# Native API v4 exposes function imports, batches, explicit fallback and rule management.
+for entry in (
+    "hookPltFunctionFunc", "hookPltBatchFunc", "hookPltWithFallbackFunc",
+    "addPltRuleFunc", "removePltRuleFunc", "refreshPltRulesFunc", "unhookAllPltRulesFunc",
+):
+    assert entry in header
+for symbol in (
+    "yukiplt_c_hook_function(", "yukiplt_c_hook_functions(",
+    "yukiplt_c_rules_add_function(", "yukiplt_c_rules_refresh(",
+    "yukiplt_c_rules_remove(", "yukiplt_c_rules_unhook(",
+    "YUKIPLT_C_FEATURE_FUNCTION_IMPORTS", "YUKIPLT_C_FEATURE_REL_IMPORTS",
+):
+    assert symbol in source
+assert "YUKIPLT_C_SOURCE_ANDROID_PACKED" in source
+assert "YUKIPLT_C_TYPE_GLOB_DAT" in source
+assert "RTLD_NOLOAD" in source
+assert "RefreshPltRules();" in source
+assert ".version = 4" in source
