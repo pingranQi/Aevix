@@ -90,6 +90,7 @@ namespace vector::native {
 namespace {
 // Mutex to protect access to the global module lists.
 std::mutex g_module_registry_mutex;
+std::recursive_mutex g_module_dispatch_mutex;
 // List of callback functions provided by loaded native modules.
 std::list<NativeOnModuleLoaded> g_module_loaded_callbacks;
 // List of native library filenames that are registered as modules.
@@ -508,6 +509,8 @@ inline static auto do_dlopen_hook =
 
     if (handle == nullptr) return nullptr;
 
+    // Preserve serialized module dispatch without holding the registry lock across callbacks.
+    std::lock_guard<std::recursive_mutex> dispatch_lock(g_module_dispatch_mutex);
     bool initialize_module = false;
     {
         std::lock_guard<std::mutex> lock(g_module_registry_mutex);
@@ -536,7 +539,7 @@ inline static auto do_dlopen_hook =
         }
     }
 
-    // Snapshot callbacks under lock, then invoke them unlocked to permit reentrant registration.
+    // Snapshot callbacks under registry lock, then invoke them with only the recursive dispatch lock held.
     std::vector<NativeOnModuleLoaded> callbacks;
     {
         std::lock_guard<std::mutex> lock(g_module_registry_mutex);
