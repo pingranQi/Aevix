@@ -69,6 +69,8 @@ assert "std::atomic<bool> g_plt_rules_initialized{false}" in source
 assert "g_plt_rules_initialized.load(std::memory_order_acquire)" in source
 assert "for (const auto &callback : *callbacks) callback(name, handle);" in source
 assert "g_plt_rules_suspended.store(true, std::memory_order_release);" in source
+unhook_all = source[source.index("int UnhookAllPltRules()"):source.index("int UnhookPlt(")]
+assert unhook_all.index("g_plt_rules_suspended.store(true, std::memory_order_release);") < unhook_all.index("if (!g_plt_rules_initialized.load(std::memory_order_relaxed))")
 assert "YUKIPLT_C_UNSUPPORTED_FORMAT &&" not in source
 fallback = source[source.index("int HookPltWithFallback"):source.index("int AddPltRule")]
 assert "YUKIPLT_C_UNSUPPORTED_FORMAT" not in fallback
