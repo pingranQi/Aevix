@@ -141,8 +141,9 @@ void DestroyRuleReport(yukiplt_c_rule_report *report) {
     }
 }
 
-bool SupportsFunctionImports(uint32_t sources) {
+bool SupportsFunctionImports(uint32_t sources, uint32_t types) {
     if (!yukiplt_c_has_feature(YUKIPLT_C_FEATURE_FUNCTION_IMPORTS)) return false;
+    if ((types & YUKIPLT_C_TYPE_GLOB_DAT) != 0 && !YUKIPLT_HAS_GLOB_DAT) return false;
     constexpr uint32_t rel_sources = YUKIPLT_C_SOURCE_REL | YUKIPLT_C_SOURCE_ANDROID_REL;
     return (sources & rel_sources) == 0 ||
            yukiplt_c_has_feature(YUKIPLT_C_FEATURE_REL_IMPORTS);
@@ -186,7 +187,7 @@ int HookPltFunction(const char *image, const char *symbol, void *replace, void *
     if (image == nullptr || image[0] == '\0' || symbol == nullptr || symbol[0] == '\0' ||
         replace == nullptr || out_handle == nullptr || *out_handle != nullptr ||
         backup == out_handle || sources == 0 || types == 0) return YUKIPLT_C_INVALID_ARGUMENT;
-    if (!SupportsFunctionImports(sources)) return YUKIPLT_C_UNSUPPORTED_FORMAT;
+    if (!SupportsFunctionImports(sources, types)) return YUKIPLT_C_UNSUPPORTED_FORMAT;
 
     auto *owner = new (std::nothrow) PltHookOwner{};
     if (owner == nullptr) return YUKIPLT_C_OUT_OF_MEMORY;
@@ -219,7 +220,7 @@ int HookPltBatch(const char *image, const NativePltBatchRequest *requests, size_
                 request.backup == out_handle || request.relocationSources == 0 ||
                 request.relocationTypes == 0)
                 return YUKIPLT_C_INVALID_ARGUMENT;
-            if (!SupportsFunctionImports(request.relocationSources))
+            if (!SupportsFunctionImports(request.relocationSources, request.relocationTypes))
                 return YUKIPLT_C_UNSUPPORTED_FORMAT;
             yukiplt_c_function_request item{};
             item.target = YUKIPLT_C_FUNCTION_SELECTOR(request.symbol);
@@ -257,7 +258,7 @@ int HookPltWithFallback(const char *image, const char *symbol, void *replace, vo
     const uint32_t sources = YUKIPLT_C_SOURCE_JMPREL | YUKIPLT_C_SOURCE_NATIVE_DYNAMIC |
                              YUKIPLT_C_SOURCE_NATIVE_ANDROID_PACKED;
     const int plt_status = HookPltFunction(image, symbol, replace, backup, sources,
-                                           YUKIPLT_C_TYPE_JUMP_SLOT | YUKIPLT_C_TYPE_GLOB_DAT,
+                                           YUKIPLT_C_TYPE_NATIVE_FUNCTIONS,
                                            out_handle);
     if (plt_status == YUKIPLT_C_SUCCESS || fallback_flags == kNativePltNoInlineFallback ||
         *out_handle != nullptr ||
@@ -302,7 +303,7 @@ int AddPltRule(const NativePltRuleConfig *config, uint64_t *out_rule_id) {
         config->relocationSources == 0 || config->relocationTypes == 0 ||
         (config->originalCapacity != 0 && config->originals == nullptr))
         return YUKIPLT_C_INVALID_ARGUMENT;
-    if (!SupportsFunctionImports(config->relocationSources))
+    if (!SupportsFunctionImports(config->relocationSources, config->relocationTypes))
         return YUKIPLT_C_UNSUPPORTED_FORMAT;
 
     if (!yukiplt_c_has_feature(YUKIPLT_C_FEATURE_RULES))
