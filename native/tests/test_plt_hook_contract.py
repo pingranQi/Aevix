@@ -67,3 +67,7 @@ assert "YUKIPLT_C_UNSUPPORTED_FORMAT" not in fallback
 assert "YUKIPLT_C_UNSUPPORTED_RELOCATION" not in fallback
 assert "if ((types & YUKIPLT_C_TYPE_GLOB_DAT) != 0 && !YUKIPLT_HAS_GLOB_DAT)" in source
 assert "YUKIPLT_C_TYPE_NATIVE_FUNCTIONS" in source
+assert "yukiplt_c_rule_report_get_info(report, &info)" in source
+assert "info.summary.failed" in source
+assert 'LogRuleReport("refresh", error, &report)' in source
+assert 'LogRuleReport("unhook-all", error, &report)' in source
