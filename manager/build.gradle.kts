@@ -14,8 +14,8 @@ ktfmt { kotlinLangStyle() }
 
 kotlin {
     compilerOptions {
-        // Material 3 Expressive has not landed in a stable material3 release; the
-        // expressive surface is gated behind these annotations even in 1.5.0-alpha25.
+        // Material 3 Expressive 1.5.0 is stable; the expressive surface remains
+        // gated behind these annotations.
         // Opting in once here beats sprinkling @OptIn through every screen.
         optIn.addAll(
             "androidx.compose.material3.ExperimentalMaterial3Api",
