@@ -141,6 +141,33 @@ void DestroyRuleReport(yukiplt_c_rule_report *report) {
     }
 }
 
+void LogRuleReport(const char *operation, const yukiplt_c_error &result,
+                   yukiplt_c_rule_report *report) {
+    if (report == nullptr || report->token == 0) return;
+    yukiplt_c_rule_report_info info{};
+    const yukiplt_c_error query = yukiplt_c_rule_report_get_info(report, &info);
+    if (query.code == YUKIPLT_C_SUCCESS) {
+        LOGI("YukiPLT rules {}: attempted={} succeeded={} failed={} retained={}",
+             operation, info.summary.attempted, info.summary.succeeded,
+             info.summary.failed, info.summary.retained);
+        if (info.preparation_error.code != YUKIPLT_C_SUCCESS)
+            LOGW("YukiPLT rules {} preparation: {} (errno={})", operation,
+                 yukiplt_c_error_name(info.preparation_error.code),
+                 info.preparation_error.sys_errno);
+        if (info.operation_error.code != YUKIPLT_C_SUCCESS)
+            LOGW("YukiPLT rules {} operation: {} (errno={})", operation,
+                 yukiplt_c_error_name(info.operation_error.code),
+                 info.operation_error.sys_errno);
+    } else {
+        LOGW("YukiPLT rules {} report query failed: {}", operation,
+             yukiplt_c_error_name(query.code));
+    }
+    if (result.code != YUKIPLT_C_SUCCESS)
+        LOGW("YukiPLT rules {} returned: {} (errno={})", operation,
+             yukiplt_c_error_name(result.code), result.sys_errno);
+    DestroyRuleReport(report);
+}
+
 bool SupportsFunctionImports(uint32_t sources, uint32_t types) {
     if (!yukiplt_c_has_feature(YUKIPLT_C_FEATURE_FUNCTION_IMPORTS)) return false;
     if ((types & YUKIPLT_C_TYPE_GLOB_DAT) != 0 && !YUKIPLT_HAS_GLOB_DAT) return false;
@@ -331,7 +358,7 @@ int RemovePltRule(uint64_t rule_id) {
     if (!g_plt_rules_initialized) return YUKIPLT_C_INVALID_ARGUMENT;
     yukiplt_c_rule_report report{};
     const yukiplt_c_error error = yukiplt_c_rules_remove(&g_plt_rules, rule_id, &report);
-    DestroyRuleReport(&report);
+    LogRuleReport("remove", error, &report);
     return static_cast<int>(error.code);
 }
 
@@ -343,7 +370,7 @@ int RefreshPltRules() {
     g_refreshing_plt_rules = true;
     yukiplt_c_rule_report report{};
     const yukiplt_c_error error = yukiplt_c_rules_refresh(&g_plt_rules, &report);
-    DestroyRuleReport(&report);
+    LogRuleReport("refresh", error, &report);
     g_refreshing_plt_rules = false;
     if (error.code != YUKIPLT_C_SUCCESS)
         LOGW("YukiPLT automatic rule refresh reported: {}", yukiplt_c_error_name(error.code));
@@ -357,7 +384,7 @@ int UnhookAllPltRules() {
     g_plt_rules_suspended.store(true, std::memory_order_release);
     yukiplt_c_rule_report report{};
     const yukiplt_c_error error = yukiplt_c_rules_unhook(&g_plt_rules, &report);
-    DestroyRuleReport(&report);
+    LogRuleReport("unhook-all", error, &report);
     if (error.code == YUKIPLT_C_SUCCESS) {
         size_t removed = 0;
         (void)yukiplt_c_rules_prune_history(&g_plt_rules, &removed);
