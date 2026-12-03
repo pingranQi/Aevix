@@ -58,7 +58,7 @@ The library is configured with CMake to be built as a **static library (`libnati
 
 ## Native API v4: managed YukiPLT imports
 
-Native API v4 appends function-import, batch, rule-management and opt-in fallback entries. The v2/v3 fields remain at their original offsets.
+Native API v4 appends function-import, batch, rule-management and opt-in fallback entries. The v2/v3 fields remain at their original offsets. Consumers must check `entries->version >= 4` before reading any appended field; v3 consumers remain layout-compatible.
 
 - `hookPltFunctionFunc` opts into function imports. The caller selects relocation source/type masks; use `kNativePltSourceJmprel | kNativePltSourceDynamic | kNativePltSourceAndroidPacked` and `kNativePltTypeJumpSlot | kNativePltTypeGlobDat` for the normal Android RELA/APS2 coverage. On ARM32, use the REL and Android REL source bits where supported.
 - `hookPltBatchFunc` installs 1..64 function-import requests into one already-loaded image under one YukiPLT transaction. Batches are per image; callers invoke it once per image.
@@ -69,4 +69,4 @@ Native API v4 appends function-import, batch, rule-management and opt-in fallbac
 
 The function-import API requires YukiPLT's `YUKIPLT_C_FEATURE_FUNCTION_IMPORTS`; REL/Android REL requests additionally require `YUKIPLT_C_FEATURE_REL_IMPORTS`. Unsupported feature combinations fail closed. YukiPLT's own selector validation rejects non-function imports and nonzero effective addends for GLOB_DAT. APS2 support is supplied by the pinned YukiPLT implementation and remains subject to its parser's format/ABI constraints.
 
-The automatic loader path refreshes rules after successful `do_dlopen`; it does not interpose `dlclose` or guarantee a rule is applied before the loader returns to the original caller. The refresh is deliberately outside Aevix's module-registry mutex. Callers must retain rule replacement code and original storage for the full rule lifetime.
+The automatic loader path refreshes rules after successful `do_dlopen`; it does not interpose `dlclose` or guarantee a rule is applied before the loader returns to the original caller. The refresh is deliberately outside Aevix's module-registry mutex. Refresh/remove/unhook-all reports are summarized in native logs; nonzero `failed` or `retained` counts require investigation and recovery. Callers must retain rule replacement code and original storage for the full rule lifetime.
