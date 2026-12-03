@@ -400,9 +400,9 @@ int RefreshPltRules() {
 
 int UnhookAllPltRules() {
     std::lock_guard<std::mutex> lock(g_plt_rules_mutex);
-    if (!g_plt_rules_initialized.load(std::memory_order_relaxed)) return YUKIPLT_C_SUCCESS;
-    // Suspend automatic refresh before attempting restoration, including partial failures.
+    // Suspend even before the first rule set exists; later registrations stay dormant until explicit refresh.
     g_plt_rules_suspended.store(true, std::memory_order_release);
+    if (!g_plt_rules_initialized.load(std::memory_order_relaxed)) return YUKIPLT_C_SUCCESS;
     yukiplt_c_rule_report report{};
     const yukiplt_c_error error = yukiplt_c_rules_unhook(&g_plt_rules, &report);
     LogRuleReport("unhook-all", error, &report);
