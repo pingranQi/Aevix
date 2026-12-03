@@ -54,3 +54,19 @@ This is the most significant module and represents the library's primary service
 ## 3. Build System
 
 The library is configured with CMake to be built as a **static library (`libnative.a`)**. All external dependencies are also linked statically for maximum portability.
+
+
+## Native API v4: managed YukiPLT imports
+
+Native API v4 appends function-import, batch, rule-management and opt-in fallback entries. The v2/v3 fields remain at their original offsets.
+
+- `hookPltFunctionFunc` opts into function imports. The caller selects relocation source/type masks; use `kNativePltSourceJmprel | kNativePltSourceDynamic | kNativePltSourceAndroidPacked` and `kNativePltTypeJumpSlot | kNativePltTypeGlobDat` for the normal Android RELA/APS2 coverage. On ARM32, use the REL and Android REL source bits where supported.
+- `hookPltBatchFunc` installs 1..64 function-import requests into one already-loaded image under one YukiPLT transaction. Batches are per image; callers invoke it once per image.
+- `addPltRuleFunc` registers a path- or basename-matched image rule. Aevix refreshes registered YukiPLT rules after each successful `do_dlopen`, after the native-module callback lock is released. Call `refreshPltRulesFunc` to cover images already loaded before rule registration.
+- Rule `originals` storage is borrowed and must remain writable and alive until the rule is removed and all replacement calls have quiesced. A zero capacity disables original publication.
+- `removePltRuleFunc` removes one rule; `unhookAllPltRulesFunc` restores all currently managed rule bindings. Neither operation makes replacement code safe to unload until the caller has established call-site quiescence.
+- `hookPltWithFallbackFunc` is explicit opt-in. It first tries YukiPLT JUMP_SLOT/GLOB_DAT (including native packed relocation sources); only a clean symbol/relocation-not-applicable result may fall back to an inline hook resolved from the already-loaded image. Inline fallback changes the function entry and therefore affects all callers, not only the selected image. The manager retains an RTLD_NOLOAD handle until unhook succeeds, pinning the target image and its dependency graph. Do not enable it when caller-scoped behavior is required.
+
+The function-import API requires YukiPLT's `YUKIPLT_C_FEATURE_FUNCTION_IMPORTS`; REL/Android REL requests additionally require `YUKIPLT_C_FEATURE_REL_IMPORTS`. Unsupported feature combinations fail closed. YukiPLT's own selector validation rejects non-function imports and nonzero effective addends for GLOB_DAT. APS2 support is supplied by the pinned YukiPLT implementation and remains subject to its parser's format/ABI constraints.
+
+The automatic loader path refreshes rules after successful `do_dlopen`; it does not interpose `dlclose` or guarantee a rule is applied before the loader returns to the original caller. The refresh is deliberately outside Aevix's module-registry mutex. Callers must retain rule replacement code and original storage for the full rule lifetime.
