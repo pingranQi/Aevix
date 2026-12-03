@@ -513,15 +513,15 @@ inline static auto do_dlopen_hook =
     {
         std::lock_guard<std::recursive_mutex> dispatch_lock(g_module_dispatch_mutex);
         bool initialize_module = false;
-    {
-        std::lock_guard<std::mutex> lock(g_module_registry_mutex);
-        for (std::string_view module_lib : g_module_native_libs) {
-            if (HasEnding(lib_name, module_lib)) {
-                initialize_module = g_initialized_module_handles.insert(handle).second;
-                break;
+        {
+            std::lock_guard<std::mutex> lock(g_module_registry_mutex);
+            for (std::string_view module_lib : g_module_native_libs) {
+                if (HasEnding(lib_name, module_lib)) {
+                    initialize_module = g_initialized_module_handles.insert(handle).second;
+                    break;
+                }
             }
         }
-    }
 
     // native_init may register more modules or load dependencies; never call it under registry lock.
     if (initialize_module) {
@@ -549,7 +549,7 @@ inline static auto do_dlopen_hook =
     for (const auto &callback : callbacks) callback(name, handle);
     }
 
-    // Refresh after do_dlopen returned and all module-registry callbacks have completed.
+    // Refresh after the underlying do_dlopen call and module callbacks have completed.
     if (!g_plt_rules_suspended.load(std::memory_order_acquire))
         (void)RefreshPltRules();
     return handle;
