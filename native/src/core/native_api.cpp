@@ -91,8 +91,10 @@ namespace {
 // Mutex to protect access to the global module lists.
 std::mutex g_module_registry_mutex;
 std::recursive_mutex g_module_dispatch_mutex;
-// List of callback functions provided by loaded native modules.
-std::list<NativeOnModuleLoaded> g_module_loaded_callbacks;
+// Immutable callback snapshots keep the do_dlopen hot path allocation-free.
+using ModuleCallbackSnapshot = std::vector<NativeOnModuleLoaded>;
+std::atomic<std::shared_ptr<const ModuleCallbackSnapshot>> g_module_loaded_callbacks{
+    std::make_shared<const ModuleCallbackSnapshot>()};
 // List of native library filenames that are registered as modules.
 std::list<std::string> g_module_native_libs;
 // Native modules are process-lifetime registrations; avoid running native_init twice per handle.
@@ -549,21 +551,25 @@ inline static auto do_dlopen_hook =
         } else {
             auto native_init = reinterpret_cast<NativeInit>(init_sym);
             if (auto callback = native_init(g_native_api_entries)) {
-                std::lock_guard<std::mutex> lock(g_module_registry_mutex);
-                g_module_loaded_callbacks.push_back(callback);
-                LOGI("Initialized native module '{}' and registered its callback.",
-                     lib_name.c_str());
+                try {
+                    std::lock_guard<std::mutex> lock(g_module_registry_mutex);
+                    const auto current = g_module_loaded_callbacks.load(std::memory_order_acquire);
+                    auto next = std::make_shared<ModuleCallbackSnapshot>(*current);
+                    next->push_back(callback);
+                    g_module_loaded_callbacks.store(std::move(next), std::memory_order_release);
+                    LOGI("Initialized native module '{}' and registered its callback.",
+                         lib_name.c_str());
+                } catch (const std::bad_alloc &) {
+                    LOGE("Cannot publish native module callback for '{}': out of memory",
+                         lib_name.c_str());
+                }
             }
         }
     }
 
-    // Snapshot callbacks under registry lock, then invoke them with only the recursive dispatch lock held.
-    std::vector<NativeOnModuleLoaded> callbacks;
-    {
-        std::lock_guard<std::mutex> lock(g_module_registry_mutex);
-        callbacks.assign(g_module_loaded_callbacks.begin(), g_module_loaded_callbacks.end());
-    }
-    for (const auto &callback : callbacks) callback(name, handle);
+    // Atomic immutable snapshot: no registry lock, vector copy or heap allocation on dlopen.
+    const auto callbacks = g_module_loaded_callbacks.load(std::memory_order_acquire);
+    for (const auto &callback : *callbacks) callback(name, handle);
     }
 
     // Refresh after the underlying do_dlopen call and module callbacks have completed.
