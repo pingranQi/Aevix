@@ -510,8 +510,9 @@ inline static auto do_dlopen_hook =
     if (handle == nullptr) return nullptr;
 
     // Preserve serialized module dispatch without holding the registry lock across callbacks.
-    std::lock_guard<std::recursive_mutex> dispatch_lock(g_module_dispatch_mutex);
-    bool initialize_module = false;
+    {
+        std::lock_guard<std::recursive_mutex> dispatch_lock(g_module_dispatch_mutex);
+        bool initialize_module = false;
     {
         std::lock_guard<std::mutex> lock(g_module_registry_mutex);
         for (std::string_view module_lib : g_module_native_libs) {
@@ -546,6 +547,7 @@ inline static auto do_dlopen_hook =
         callbacks.assign(g_module_loaded_callbacks.begin(), g_module_loaded_callbacks.end());
     }
     for (const auto &callback : callbacks) callback(name, handle);
+    }
 
     // Refresh after do_dlopen returned and all module-registry callbacks have completed.
     if (!g_plt_rules_suspended.load(std::memory_order_acquire))
