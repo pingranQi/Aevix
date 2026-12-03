@@ -62,5 +62,8 @@ assert "callbacks.assign(g_module_loaded_callbacks.begin(), g_module_loaded_call
 assert "for (const auto &callback : callbacks) callback(name, handle);" in source
 assert "g_plt_rules_suspended.store(true, std::memory_order_release);" in source
 assert "YUKIPLT_C_UNSUPPORTED_FORMAT &&" not in source
+fallback = source[source.index("int HookPltWithFallback"):source.index("int AddPltRule")]
+assert "YUKIPLT_C_UNSUPPORTED_FORMAT" not in fallback
+assert "YUKIPLT_C_UNSUPPORTED_RELOCATION" not in fallback
 assert "if ((types & YUKIPLT_C_TYPE_GLOB_DAT) != 0 && !YUKIPLT_HAS_GLOB_DAT)" in source
 assert "YUKIPLT_C_TYPE_NATIVE_FUNCTIONS" in source
