@@ -263,7 +263,6 @@ int HookPltWithFallback(const char *image, const char *symbol, void *replace, vo
     if (plt_status == YUKIPLT_C_SUCCESS || fallback_flags == kNativePltNoInlineFallback ||
         *out_handle != nullptr ||
         (plt_status != YUKIPLT_C_SYMBOL_NOT_FOUND &&
-         plt_status != YUKIPLT_C_UNSUPPORTED_RELOCATION &&
          plt_status != YUKIPLT_C_NO_HASH_TABLE)) return plt_status;
 
     // Explicit opt-in only: inline fallback affects every caller of the resolved function.
