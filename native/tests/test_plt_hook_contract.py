@@ -76,3 +76,9 @@ assert "yukiplt_c_rule_report_get_info(report, &info)" in source
 assert "info.summary.failed" in source
 assert 'LogRuleReport("refresh", error, &report)' in source
 assert 'LogRuleReport("unhook-all", error, &report)' in source
+assert "int RefreshPltRulesInternal(bool resume_suspended)" in source
+assert "RefreshPltRulesInternal(true)" in source
+assert "RefreshPltRulesInternal(false)" in source
+assert "else if (g_plt_rules_suspended.load(std::memory_order_acquire))" in source
+assert "if (info.summary.failed != 0 || info.summary.retained != 0)" in source
+
