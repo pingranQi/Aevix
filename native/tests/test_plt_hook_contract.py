@@ -59,6 +59,8 @@ assert "dlclose(owner->loader_handle)" in source
 # Loader callbacks and module initialization must execute outside the registry lock.
 assert "g_initialized_module_handles.insert(handle).second" in source
 assert "callbacks.assign(g_module_loaded_callbacks.begin(), g_module_loaded_callbacks.end())" in source
+assert "std::recursive_mutex g_module_dispatch_mutex" in source
+assert "std::lock_guard<std::recursive_mutex> dispatch_lock(g_module_dispatch_mutex)" in source
 assert "for (const auto &callback : callbacks) callback(name, handle);" in source
 assert "g_plt_rules_suspended.store(true, std::memory_order_release);" in source
 assert "YUKIPLT_C_UNSUPPORTED_FORMAT &&" not in source
