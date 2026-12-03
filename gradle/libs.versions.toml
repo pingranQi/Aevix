@@ -7,13 +7,8 @@ xz = "1.12"
 coroutines = "1.11.0"
 lifecycle = "2.11.1"
 coil = "3.6.3"
-# Material 3 Expressive is not in any stable material3 release; the expressive
-# APIs graduate through the 1.5.0 line, which has reached rc. Pinned explicitly
-# OVER the Compose BOM, which resolves material3 to 1.4.0.
-#
-# This pin also decides compose-ui and compose-foundation: material3 names its
-# own minimum for them and Gradle takes whichever is higher, the BOM's or this
-# one's. Check what a material3 bump brings with it.
+# Material 3 Expressive 1.5.0 is stable. Keep the explicit pin aligned with
+# the Compose BOM and re-check its minimum Compose UI/Foundation versions on bumps.
 m3 = "1.5.0"
 nav3 = "1.2.2"
 navigationevent = "1.2.0"
