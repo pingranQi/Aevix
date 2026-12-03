@@ -17,6 +17,8 @@ This module defines the central abstractions and manages the runtime state. It's
 -   **`ConfigBridge`**: A simple, native-side singleton that acts as a cache for configuration data (specifically, the obfuscation map) that is fetched and provided by the consumer.
 -   **`native_api`**: Hooks `do_dlopen` and calls `native_init` for registered native modules. Native API v3 exposes the existing Dobby/ShadowHook inline-hook functions and YukiPLT-backed PLT/GOT hook/unhook functions. PLT requests select one already-loaded image and one unique `JUMP_SLOT` import by name; ambiguous or unsupported imports fail without inline-hook fallback. The opaque PLT handle retains YukiPLT recovery state and must be passed by address to `unhookPltFunc` until consumed.
 
+Module-load callbacks are published as immutable atomic snapshots. Registering a callback copies the snapshot once; subsequent `do_dlopen` dispatches only load and iterate the shared snapshot, avoiding a per-load vector allocation and registry-lock acquisition.
+
 ### PLT/GOT hooks
 
 Native modules receive `hookPltFunc(image, symbol, replacement, original, &handle)` and
