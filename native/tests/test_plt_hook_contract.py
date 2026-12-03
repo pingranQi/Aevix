@@ -9,12 +9,12 @@ external = Path("external/CMakeLists.txt").read_text()
 native_cmake = Path("native/CMakeLists.txt").read_text()
 readme = Path("native/README.md").read_text()
 
-# Native API v3 is append-only: existing inline entry-point offsets stay unchanged.
+# Native API remains append-only: existing inline entry-point offsets stay unchanged.
 assert "using HookPltFunType" in header
 assert "using UnhookPltFunType" in header
 assert header.index("HookFunType hookFunc") < header.index("HookPltFunType hookPltFunc")
 assert header.index("UnhookFunType unhookFunc") < header.index("UnhookPltFunType unhookPltFunc")
-assert ".version = 3" in source
+assert ".version = 4" in source
 
 # PLT hooks use YukiPLT C ABI and retain indeterminate recovery handles.
 assert "#include <yukiplt.h>" in source
@@ -32,3 +32,33 @@ assert "set(YUKIPLT_LIBRARY_TYPE STATIC" in external
 assert "set(YUKIPLT_LTO OFF" in external
 assert "    yukiplt" in native_cmake
 assert "Native API v3" in readme
+
+
+# Native API v4 exposes function imports, batches, explicit fallback and rule management.
+for entry in (
+    "hookPltFunctionFunc", "hookPltBatchFunc", "hookPltWithFallbackFunc",
+    "addPltRuleFunc", "removePltRuleFunc", "refreshPltRulesFunc", "unhookAllPltRulesFunc",
+):
+    assert entry in header
+for symbol in (
+    "yukiplt_c_hook_function(", "yukiplt_c_hook_functions(",
+    "yukiplt_c_rules_add_function(", "yukiplt_c_rules_refresh(",
+    "yukiplt_c_rules_remove(", "yukiplt_c_rules_unhook(",
+    "YUKIPLT_C_FEATURE_FUNCTION_IMPORTS", "YUKIPLT_C_FEATURE_REL_IMPORTS", "YUKIPLT_C_FEATURE_RULES",
+):
+    assert symbol in source
+assert "YUKIPLT_C_SOURCE_NATIVE_ANDROID_PACKED" in source
+assert "YUKIPLT_C_TYPE_GLOB_DAT" in source
+assert "RTLD_NOLOAD" in source
+assert "RefreshPltRules();" in source
+assert ".version = 4" in source
+
+assert "loader_handle = loader_handle" in source
+assert "dlclose(owner->loader_handle)" in source
+
+# Loader callbacks and module initialization must execute outside the registry lock.
+assert "g_initialized_module_handles.insert(handle).second" in source
+assert "callbacks.assign(g_module_loaded_callbacks.begin(), g_module_loaded_callbacks.end())" in source
+assert "for (const auto &callback : callbacks) callback(name, handle);" in source
+assert "g_plt_rules_suspended.store(true, std::memory_order_release);" in source
+assert "YUKIPLT_C_UNSUPPORTED_FORMAT &&" not in source
