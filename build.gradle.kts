@@ -276,6 +276,9 @@ subprojects {
     plugins.withType(AndroidBasePlugin::class.java) {
         extensions.configure(CommonExtension::class.java) {
             compileSdk = androidCompileSdkVersion
+            // Compose 1.13.0 declares minCompileSdk 37.1. Keep API 37 and
+            // select its minor SDK platform explicitly (AGP 9.5+).
+            compileSdkMinor = 1
             ndkVersion = androidCompileNdkVersion
             buildToolsVersion = androidBuildToolsVersion
 
