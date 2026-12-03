@@ -305,6 +305,8 @@ int AddPltRule(const NativePltRuleConfig *config, uint64_t *out_rule_id) {
     if (!SupportsFunctionImports(config->relocationSources))
         return YUKIPLT_C_UNSUPPORTED_FORMAT;
 
+    if (!yukiplt_c_has_feature(YUKIPLT_C_FEATURE_RULES))
+        return YUKIPLT_C_UNSUPPORTED_FORMAT;
     std::lock_guard<std::mutex> lock(g_plt_rules_mutex);
     if (!EnsurePltRules()) return YUKIPLT_C_OUT_OF_MEMORY;
     yukiplt_c_image_selector image_selector{};
