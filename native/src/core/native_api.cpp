@@ -148,7 +148,7 @@ void LogRuleReport(const char *operation, const yukiplt_c_error &result,
     yukiplt_c_rule_report_info info{};
     const yukiplt_c_error query = yukiplt_c_rule_report_get_info(report, &info);
     if (query.code == YUKIPLT_C_SUCCESS) {
-        LOGI("YukiPLT rules {}: attempted={} succeeded={} failed={} retained={}",
+        LOGD("YukiPLT rules {}: attempted={} succeeded={} failed={} retained={}",
              operation, info.summary.attempted, info.summary.succeeded,
              info.summary.failed, info.summary.retained);
         if (info.preparation_error.code != YUKIPLT_C_SUCCESS)
