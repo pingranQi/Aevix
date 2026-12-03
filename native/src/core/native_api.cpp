@@ -279,8 +279,9 @@ int HookPltWithFallback(const char *image, const char *symbol, void *replace, vo
                         uint32_t fallback_flags, void **out_handle) {
     if (image == nullptr || image[0] == '\0' || symbol == nullptr || symbol[0] == '\0' ||
         replace == nullptr || out_handle == nullptr || *out_handle != nullptr ||
-        backup == nullptr || backup == out_handle ||
-        (fallback_flags & ~kNativePltAllowInlineFallback) != 0)
+        backup == out_handle ||
+        (fallback_flags & ~kNativePltAllowInlineFallback) != 0 ||
+        ((fallback_flags & kNativePltAllowInlineFallback) != 0 && backup == nullptr))
         return YUKIPLT_C_INVALID_ARGUMENT;
     const uint32_t sources = YUKIPLT_C_SOURCE_JMPREL | YUKIPLT_C_SOURCE_NATIVE_DYNAMIC |
                              YUKIPLT_C_SOURCE_NATIVE_ANDROID_PACKED;
