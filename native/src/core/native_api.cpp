@@ -118,19 +118,19 @@ struct PltHookOwner {
 
 std::mutex g_plt_rules_mutex;
 yukiplt_c_rules g_plt_rules{};
-bool g_plt_rules_initialized = false;
+std::atomic<bool> g_plt_rules_initialized{false};
 std::atomic<bool> g_plt_rules_suspended{false};
 thread_local bool g_refreshing_plt_rules = false;
 
 bool EnsurePltRules() {
-    if (g_plt_rules_initialized) return true;
+    if (g_plt_rules_initialized.load(std::memory_order_relaxed)) return true;
     if (!yukiplt_c_has_feature(YUKIPLT_C_FEATURE_RULES)) return false;
     const yukiplt_c_error error = yukiplt_c_rules_create(&g_plt_rules);
     if (error.code != YUKIPLT_C_SUCCESS) {
         LOGE("YukiPLT RuleSet creation failed: {}", yukiplt_c_error_name(error.code));
         return false;
     }
-    g_plt_rules_initialized = true;
+    g_plt_rules_initialized.store(true, std::memory_order_release);
     return true;
 }
 
@@ -357,7 +357,7 @@ int AddPltRule(const NativePltRuleConfig *config, uint64_t *out_rule_id) {
 int RemovePltRule(uint64_t rule_id) {
     if (rule_id == 0) return YUKIPLT_C_INVALID_ARGUMENT;
     std::lock_guard<std::mutex> lock(g_plt_rules_mutex);
-    if (!g_plt_rules_initialized) return YUKIPLT_C_INVALID_ARGUMENT;
+    if (!g_plt_rules_initialized.load(std::memory_order_relaxed)) return YUKIPLT_C_INVALID_ARGUMENT;
     yukiplt_c_rule_report report{};
     const yukiplt_c_error error = yukiplt_c_rules_remove(&g_plt_rules, rule_id, &report);
     LogRuleReport("remove", error, &report);
@@ -367,7 +367,7 @@ int RemovePltRule(uint64_t rule_id) {
 int RefreshPltRules() {
     if (g_refreshing_plt_rules) return YUKIPLT_C_SUCCESS;
     std::lock_guard<std::mutex> lock(g_plt_rules_mutex);
-    if (!g_plt_rules_initialized) return YUKIPLT_C_SUCCESS;
+    if (!g_plt_rules_initialized.load(std::memory_order_relaxed)) return YUKIPLT_C_SUCCESS;
     g_plt_rules_suspended.store(false, std::memory_order_release);
     g_refreshing_plt_rules = true;
     yukiplt_c_rule_report report{};
@@ -381,7 +381,7 @@ int RefreshPltRules() {
 
 int UnhookAllPltRules() {
     std::lock_guard<std::mutex> lock(g_plt_rules_mutex);
-    if (!g_plt_rules_initialized) return YUKIPLT_C_SUCCESS;
+    if (!g_plt_rules_initialized.load(std::memory_order_relaxed)) return YUKIPLT_C_SUCCESS;
     // Suspend automatic refresh before attempting restoration, including partial failures.
     g_plt_rules_suspended.store(true, std::memory_order_release);
     yukiplt_c_rule_report report{};
@@ -550,7 +550,8 @@ inline static auto do_dlopen_hook =
     }
 
     // Refresh after the underlying do_dlopen call and module callbacks have completed.
-    if (!g_plt_rules_suspended.load(std::memory_order_acquire))
+    if (g_plt_rules_initialized.load(std::memory_order_acquire) &&
+        !g_plt_rules_suspended.load(std::memory_order_acquire))
         (void)RefreshPltRules();
     return handle;
 };
