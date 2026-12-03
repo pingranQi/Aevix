@@ -31,7 +31,7 @@ assert "add_subdirectory(yukiplt)" in external
 assert "set(YUKIPLT_LIBRARY_TYPE STATIC" in external
 assert "set(YUKIPLT_LTO OFF" in external
 assert "    yukiplt" in native_cmake
-assert "Native API v3" in readme
+assert "Native API v4" in readme
 
 
 # Native API v4 exposes function imports, batches, explicit fallback and rule management.
