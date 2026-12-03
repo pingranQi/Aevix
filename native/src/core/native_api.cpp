@@ -148,9 +148,15 @@ void LogRuleReport(const char *operation, const yukiplt_c_error &result,
     yukiplt_c_rule_report_info info{};
     const yukiplt_c_error query = yukiplt_c_rule_report_get_info(report, &info);
     if (query.code == YUKIPLT_C_SUCCESS) {
-        LOGD("YukiPLT rules {}: attempted={} succeeded={} failed={} retained={}",
-             operation, info.summary.attempted, info.summary.succeeded,
-             info.summary.failed, info.summary.retained);
+        if (info.summary.failed != 0 || info.summary.retained != 0) {
+            LOGW("YukiPLT rules {}: attempted={} succeeded={} failed={} retained={}",
+                 operation, info.summary.attempted, info.summary.succeeded,
+                 info.summary.failed, info.summary.retained);
+        } else {
+            LOGD("YukiPLT rules {}: attempted={} succeeded={} failed={} retained={}",
+                 operation, info.summary.attempted, info.summary.succeeded,
+                 info.summary.failed, info.summary.retained);
+        }
         if (info.preparation_error.code != YUKIPLT_C_SUCCESS)
             LOGW("YukiPLT rules {} preparation: {} (errno={})", operation,
                  yukiplt_c_error_name(info.preparation_error.code),
@@ -364,19 +370,30 @@ int RemovePltRule(uint64_t rule_id) {
     return static_cast<int>(error.code);
 }
 
-int RefreshPltRules() {
+int RefreshPltRulesInternal(bool resume_suspended) {
     if (g_refreshing_plt_rules) return YUKIPLT_C_SUCCESS;
     std::lock_guard<std::mutex> lock(g_plt_rules_mutex);
     if (!g_plt_rules_initialized.load(std::memory_order_relaxed)) return YUKIPLT_C_SUCCESS;
-    g_plt_rules_suspended.store(false, std::memory_order_release);
+
+    // Explicit refresh may resume rules; loader-triggered refresh must respect unhook-all.
+    if (resume_suspended) {
+        g_plt_rules_suspended.store(false, std::memory_order_release);
+    } else if (g_plt_rules_suspended.load(std::memory_order_acquire)) {
+        return YUKIPLT_C_SUCCESS;
+    }
+
     g_refreshing_plt_rules = true;
     yukiplt_c_rule_report report{};
     const yukiplt_c_error error = yukiplt_c_rules_refresh(&g_plt_rules, &report);
     LogRuleReport("refresh", error, &report);
     g_refreshing_plt_rules = false;
     if (error.code != YUKIPLT_C_SUCCESS)
-        LOGW("YukiPLT automatic rule refresh reported: {}", yukiplt_c_error_name(error.code));
+        LOGW("YukiPLT rule refresh reported: {}", yukiplt_c_error_name(error.code));
     return static_cast<int>(error.code);
+}
+
+int RefreshPltRules() {
+    return RefreshPltRulesInternal(true);
 }
 
 int UnhookAllPltRules() {
@@ -552,7 +569,7 @@ inline static auto do_dlopen_hook =
     // Refresh after the underlying do_dlopen call and module callbacks have completed.
     if (g_plt_rules_initialized.load(std::memory_order_acquire) &&
         !g_plt_rules_suspended.load(std::memory_order_acquire))
-        (void)RefreshPltRules();
+        (void)RefreshPltRulesInternal(false);
     return handle;
 };
 
