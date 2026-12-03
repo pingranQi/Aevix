@@ -15,17 +15,17 @@ This module defines the central abstractions and manages the runtime state. It's
 
 -   **`Context`**: An abstract base class that defines the injection lifecycle. It contains pure virtual methods like `LoadDex` and `SetupEntryClass`. The consumer of this library (e.g., the Zygisk module) must inherit from `Context` and provide the concrete implementations for these steps.
 -   **`ConfigBridge`**: A simple, native-side singleton that acts as a cache for configuration data (specifically, the obfuscation map) that is fetched and provided by the consumer.
--   **`native_api`**: Hooks `do_dlopen` and calls `native_init` for registered native modules. Native API v3 exposes the existing Dobby/ShadowHook inline-hook functions and YukiPLT-backed PLT/GOT hook/unhook functions. PLT requests select one already-loaded image and one unique `JUMP_SLOT` import by name; ambiguous or unsupported imports fail without inline-hook fallback. The opaque PLT handle retains YukiPLT recovery state and must be passed by address to `unhookPltFunc` until consumed.
+-   **`native_api`**: Hooks `do_dlopen` and calls `native_init` for registered native modules. Native API v4 preserves the v2/v3 inline and basic PLT entry offsets, then appends YukiPLT function-import, batch, rule-lifecycle and explicit inline-fallback APIs. The opaque PLT handle retains YukiPLT recovery state and must be passed by address to `unhookPltFunc` until consumed.
 
 Module-load callbacks are published as immutable atomic snapshots. Registering a callback copies the snapshot once; subsequent `do_dlopen` dispatches only load and iterate the shared snapshot, avoiding a per-load vector allocation and registry-lock acquisition.
 
 ### PLT/GOT hooks
 
-Native modules receive `hookPltFunc(image, symbol, replacement, original, &handle)` and
-`unhookPltFunc(&handle)` through Native API v3. `image` accepts an already-loaded soname,
-basename or exact path. This initial integration exposes YukiPLT's unique name-based
-`JUMP_SLOT` operation only; it does not enable automatic image tracking, GLOB_DAT/APS2
-selection or inline-hook fallback.
+Native modules receive the basic `hookPltFunc(image, symbol, replacement, original, &handle)`
+and `unhookPltFunc(&handle)` entry points in the v3-compatible prefix. This path keeps its
+unique name-based `JUMP_SLOT` semantics. Native API v4 adds the extended function-import,
+batch, rule-management and opt-in fallback entry points described below; consumers must check
+`entries->version >= 4` before reading them.
 
 Keep original-output storage and replacement code alive until unhook succeeds, then establish
 call-site quiescence before reclaiming either. If hook or unhook returns a non-success
