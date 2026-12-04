@@ -116,7 +116,7 @@ bool ResolveSymbols(const std::shared_ptr<const ElfImage> &linker, LinkerSymbols
         linker->getSymbAddress<GetRealpath>("__dl__ZNK6soinfo12get_realpathEv");
     out->get_head = linker->getSymbAddress<SoinfoGetter>("__dl__Z15solist_get_headv");
     out->get_vdso = linker->getSymbAddress<SoinfoGetter>("__dl__Z15solist_get_vdsov");
-    // Android 16 renamed the somain/solinker accessors; retain the legacy global fallback.
+    // Prefer newer linker accessors; retain legacy globals for older releases.
     out->get_executable =
         linker->getSymbAddress<SoinfoGetter>("__dl__Z21solist_get_executablev");
     out->get_linker = linker->getSymbAddress<SoinfoGetter>("__dl__Z17solist_get_linkerv");
