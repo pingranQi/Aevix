@@ -24,16 +24,25 @@ struct ScanContext {
     std::array<char, 256> first_path{};
 };
 
-bool ContainsAsciiCaseInsensitive(std::string_view text, std::string_view needle) noexcept {
-    if (needle.empty() || needle.size() > text.size()) return false;
-    for (std::size_t i = 0; i <= text.size() - needle.size(); ++i) {
+constexpr bool IsPathSeparator(char c) noexcept {
+    return c == '/' || c == '_' || c == '-' || c == '.';
+}
+
+char AsciiLower(char c) noexcept {
+    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c;
+}
+
+// Match a complete path/name token; avoids matching unrelated names such as "not-aevix-toolkit".
+bool ContainsToken(std::string_view text, std::string_view token) noexcept {
+    if (token.empty() || token.size() > text.size()) return false;
+    for (std::size_t i = 0; i <= text.size() - token.size(); ++i) {
+        if (i != 0 && !IsPathSeparator(text[i - 1])) continue;
+        if (i + token.size() < text.size() && !IsPathSeparator(text[i + token.size()])) {
+            continue;
+        }
         bool equal = true;
-        for (std::size_t j = 0; j < needle.size(); ++j) {
-            unsigned char a = static_cast<unsigned char>(text[i + j]);
-            unsigned char b = static_cast<unsigned char>(needle[j]);
-            if (a >= 'A' && a <= 'Z') a = static_cast<unsigned char>(a + ('a' - 'A'));
-            if (b >= 'A' && b <= 'Z') b = static_cast<unsigned char>(b + ('a' - 'A'));
-            if (a != b) {
+        for (std::size_t j = 0; j < token.size(); ++j) {
+            if (AsciiLower(text[i + j]) != AsciiLower(token[j])) {
                 equal = false;
                 break;
             }
@@ -43,27 +52,35 @@ bool ContainsAsciiCaseInsensitive(std::string_view text, std::string_view needle
     return false;
 }
 
+bool ContainsLibraryName(std::string_view path, std::string_view name) noexcept {
+    // Library names are commonly prefixed with "lib" and suffixed with ".so".
+    return path.find(name) != std::string_view::npos;
+}
+
 int VisitProgramHeader(dl_phdr_info *info, std::size_t, void *opaque) {
     auto *context = static_cast<ScanContext *>(opaque);
     if (info == nullptr || info->dlpi_name == nullptr || info->dlpi_name[0] == '\0') {
         return 0;
     }
 
-    // Keep the callback allocation-free and logging-free while the linker is iterating.
+    // Keep this callback allocation-free and logging-free while the linker is iterating.
     const std::string_view path(info->dlpi_name);
     std::uint32_t matched = 0;
 
-    if (ContainsAsciiCaseInsensitive(path, "lsposed") ||
-        ContainsAsciiCaseInsensitive(path, "liblspd") ||
-        ContainsAsciiCaseInsensitive(path, "/lspd/") ||
-        ContainsAsciiCaseInsensitive(path, "libxposed")) {
+    // LSPosed's native daemon/library naming. Do not classify shared LSPlant as LSPosed:
+    // Vector and Aevix also build on LSPlant.
+    if (ContainsToken(path, "lsposed") || ContainsToken(path, "lspd") ||
+        ContainsLibraryName(path, "liblspd.so") ||
+        ContainsLibraryName(path, "liblsposed.so")) {
         matched |= kLsposed;
     }
-    if (ContainsAsciiCaseInsensitive(path, "libvector") ||
-        ContainsAsciiCaseInsensitive(path, "/vector/")) {
+
+    // Vector and Aevix are descendants of the LSPosed code lineage, not unrelated frameworks.
+    // Their module-directory/name tokens are hints only, never proof of a running framework.
+    if (ContainsToken(path, "vector") || ContainsLibraryName(path, "libvector.so")) {
         matched |= kVector;
     }
-    if (ContainsAsciiCaseInsensitive(path, "aevix")) {
+    if (ContainsToken(path, "aevix") || ContainsLibraryName(path, "libaevix.so")) {
         matched |= kAevix;
     }
 
@@ -86,14 +103,13 @@ std::uint32_t InspectLoadedFrameworks(const char *stage) {
         .first_path = {},
     };
 
-    // dl_iterate_phdr is a public Bionic interface; unlike private soinfo access,
-    // it does not require Android-version-specific linker offsets or structure layouts.
+    // Public Bionic API; no private soinfo offsets or linker-list mutation.
     dl_iterate_phdr(VisitProgramHeader, &context);
 
     if (context.found == 0) {
-        LOGV("No LSPosed/Vector/Aevix ELF name markers found at stage='{}'.", context.stage);
+        LOGV("No LSPosed/Vector/Aevix path markers found at stage='{}'.", context.stage);
     } else {
-        LOGI("Framework ELF marker mask=0x{:x} stage='{}' first='{}'.", context.found,
+        LOGI("Framework path marker mask=0x{:x} stage='{}' first='{}'.", context.found,
              context.stage, context.first_path.data());
     }
     return context.found;
