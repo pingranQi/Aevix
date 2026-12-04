@@ -1,0 +1,315 @@
+#include "core/frida_hiding.h"
+
+#include <link.h>
+#include <sys/system_properties.h>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+
+#include "common/logging.h"
+#include "elf/elf_image.h"
+#include "elf/symbol_cache.h"
+
+namespace vector::native {
+namespace {
+
+constexpr size_t kSoinfoScanLimit = 1024;
+constexpr size_t kMaxSoinfoCount = 4096;
+constexpr size_t kMaxImageSize = 1ULL << 30;
+
+using GetRealpath = const char *(*)(void *);
+using SoinfoGetter = void *(*)();
+using SoinfoUnload = void (*)(void *);
+using ProtectedDataGuardFn = void (*)(void *);
+
+struct LinkerSymbols {
+    GetRealpath get_realpath = nullptr;
+    SoinfoGetter get_head = nullptr;
+    SoinfoGetter get_vdso = nullptr;
+    SoinfoUnload unload = nullptr;
+    ProtectedDataGuardFn guard_ctor = nullptr;
+    ProtectedDataGuardFn guard_dtor = nullptr;
+    void *somain = nullptr;
+    void *solinker = nullptr;
+    size_t *load_counter = nullptr;
+    size_t *unload_counter = nullptr;
+};
+
+struct PhdrSpanQuery {
+    ElfW(Addr) load_bias = 0;
+    size_t span = 0;
+    bool found = false;
+};
+
+int FindImageSpan(dl_phdr_info *info, size_t, void *opaque) {
+    auto *query = static_cast<PhdrSpanQuery *>(opaque);
+    if (info == nullptr || query == nullptr || info->dlpi_addr != query->load_bias) {
+        return 0;
+    }
+
+    ElfW(Addr) low = std::numeric_limits<ElfW(Addr)>::max();
+    ElfW(Addr) high = 0;
+    for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
+        const auto &phdr = info->dlpi_phdr[i];
+        if (phdr.p_type != PT_LOAD || phdr.p_memsz == 0) continue;
+        low = std::min(low, static_cast<ElfW(Addr)>(phdr.p_vaddr));
+        high = std::max(high, static_cast<ElfW(Addr)>(phdr.p_vaddr + phdr.p_memsz));
+    }
+
+    if (low != std::numeric_limits<ElfW(Addr)>::max() && high > low) {
+        query->span = static_cast<size_t>(high - low);
+        query->found = true;
+        return 1;
+    }
+    return 0;
+}
+
+bool IsFridaAgentPath(const char *path) {
+    if (path == nullptr) return false;
+    constexpr char kPrefix[] = "/memfd:frida-agent-";
+    constexpr char kSuffix[] = ".so";
+    const size_t length = std::strlen(path);
+    return length > sizeof(kPrefix) - 1 + sizeof(kSuffix) - 1 &&
+           std::strncmp(path, kPrefix, sizeof(kPrefix) - 1) == 0 &&
+           std::strcmp(path + length - (sizeof(kSuffix) - 1), kSuffix) == 0;
+}
+
+template <typename T>
+T ReadField(void *object, size_t offset) {
+    return *reinterpret_cast<T *>(reinterpret_cast<uintptr_t>(object) + offset);
+}
+
+template <typename T>
+void WriteField(void *object, size_t offset, T value) {
+    *reinterpret_cast<T *>(reinterpret_cast<uintptr_t>(object) + offset) = value;
+}
+
+bool ResolveSymbols(const std::shared_ptr<const ElfImage> &linker, LinkerSymbols *out) {
+    if (!linker || !linker->IsValid() || out == nullptr) return false;
+
+    out->get_realpath =
+        linker->getSymbAddress<GetRealpath>("__dl__ZNK6soinfo12get_realpathEv");
+    out->get_head = linker->getSymbAddress<SoinfoGetter>("__dl__Z15solist_get_headv");
+    out->get_vdso = linker->getSymbAddress<SoinfoGetter>("__dl__Z15solist_get_vdsov");
+    out->unload =
+        linker->getSymbPrefixFirstAddress<SoinfoUnload>("__dl__ZL13soinfo_unloadP6soinfo");
+
+    out->guard_ctor =
+        linker->getSymbAddress<ProtectedDataGuardFn>("__dl__ZN18ProtectedDataGuardC2Ev");
+    if (out->guard_ctor == nullptr) {
+        out->guard_ctor =
+            linker->getSymbAddress<ProtectedDataGuardFn>("__dl__ZN18ProtectedDataGuardC1Ev");
+    }
+    out->guard_dtor =
+        linker->getSymbAddress<ProtectedDataGuardFn>("__dl__ZN18ProtectedDataGuardD2Ev");
+    if (out->guard_dtor == nullptr) {
+        out->guard_dtor =
+            linker->getSymbAddress<ProtectedDataGuardFn>("__dl__ZN18ProtectedDataGuardD1Ev");
+    }
+
+    auto **somain_slot =
+        linker->getSymbPrefixFirstAddress<void **>("__dl__ZL6somain");
+    auto **solinker_slot =
+        linker->getSymbPrefixFirstAddress<void **>("__dl__ZL8solinker");
+    out->somain = somain_slot ? *somain_slot : nullptr;
+    out->solinker = solinker_slot ? *solinker_slot : nullptr;
+
+    out->load_counter =
+        linker->getSymbAddress<size_t *>("__dl__ZL21g_module_load_counter");
+    out->unload_counter =
+        linker->getSymbAddress<size_t *>("__dl__ZL23g_module_unload_counter");
+
+    return out->get_realpath != nullptr && out->get_head != nullptr &&
+           out->unload != nullptr && out->guard_ctor != nullptr &&
+           out->guard_dtor != nullptr && out->somain != nullptr &&
+           out->solinker != nullptr;
+}
+
+bool FindUniqueLinkMapOffset(void *soinfo, const char *realpath, size_t *out_offset) {
+    if (soinfo == nullptr || realpath == nullptr || out_offset == nullptr) return false;
+
+    size_t found = 0;
+    size_t found_offset = 0;
+    constexpr size_t name_offset = offsetof(link_map, l_name);
+    for (size_t offset = 0; offset + name_offset + sizeof(const char *) <= kSoinfoScanLimit;
+         offset += alignof(void *)) {
+        if (ReadField<const char *>(soinfo, offset + name_offset) == realpath) {
+            ++found;
+            found_offset = offset;
+        }
+    }
+    if (found != 1) return false;
+    *out_offset = found_offset;
+    return true;
+}
+
+bool FindUniqueNextOffset(void *head, void *somain, void *solinker, void *vdso,
+                          size_t *out_offset) {
+    if (head == nullptr || out_offset == nullptr) return false;
+
+    size_t found = 0;
+    size_t found_offset = 0;
+    for (size_t offset = 0; offset + sizeof(void *) <= kSoinfoScanLimit;
+         offset += alignof(void *)) {
+        void *candidate = ReadField<void *>(head, offset);
+        if (candidate == somain || candidate == solinker || (vdso != nullptr && candidate == vdso)) {
+            ++found;
+            found_offset = offset;
+        }
+    }
+    if (found != 1) return false;
+    *out_offset = found_offset;
+    return true;
+}
+
+bool FindUniqueImageSizeOffset(void *somain, size_t link_map_offset, size_t *out_offset) {
+    if (somain == nullptr || out_offset == nullptr ||
+        link_map_offset + offsetof(link_map, l_addr) + sizeof(ElfW(Addr)) > kSoinfoScanLimit) {
+        return false;
+    }
+
+    const ElfW(Addr) load_bias =
+        ReadField<ElfW(Addr)>(somain, link_map_offset + offsetof(link_map, l_addr));
+    PhdrSpanQuery query{.load_bias = load_bias};
+    dl_iterate_phdr(FindImageSpan, &query);
+    if (!query.found || query.span < 4096 || query.span > kMaxImageSize) return false;
+
+    size_t found = 0;
+    size_t found_offset = 0;
+    for (size_t offset = 0; offset + sizeof(size_t) <= 64; offset += alignof(size_t)) {
+        if (ReadField<size_t>(somain, offset) == query.span) {
+            ++found;
+            found_offset = offset;
+        }
+    }
+    if (found != 1) return false;
+    *out_offset = found_offset;
+    return true;
+}
+
+bool IsSoinfoStillLinked(SoinfoGetter get_head, GetRealpath get_realpath,
+                         size_t next_offset, void *target) {
+    void *current = get_head();
+    for (size_t i = 0; current != nullptr && i < kMaxSoinfoCount; ++i) {
+        if (current == target) return true;
+        current = ReadField<void *>(current, next_offset);
+    }
+    return false;
+}
+
+class ScopedProtectedData {
+public:
+    ScopedProtectedData(ProtectedDataGuardFn ctor, ProtectedDataGuardFn dtor)
+        : dtor_(dtor) {
+        // ProtectedDataGuard has no instance fields in AOSP; keep ABI-aligned storage anyway.
+        ctor(storage_.data());
+    }
+
+    ~ScopedProtectedData() { dtor_(storage_.data()); }
+
+    ScopedProtectedData(const ScopedProtectedData &) = delete;
+    ScopedProtectedData &operator=(const ScopedProtectedData &) = delete;
+
+private:
+    alignas(std::max_align_t) std::array<std::byte, sizeof(std::max_align_t)> storage_{};
+    ProtectedDataGuardFn dtor_;
+};
+
+}  // namespace
+
+FridaHidingResult HideFridaAgentFromLinker() {
+    auto linker = ElfSymbolCache::GetLinker();
+    LinkerSymbols symbols;
+    if (!ResolveSymbols(linker, &symbols)) {
+        LOGD("Frida linker cleanup skipped: required private linker symbols are unavailable.");
+        return FridaHidingResult::kUnsupportedLinker;
+    }
+
+    const char *somain_path = symbols.get_realpath(symbols.somain);
+    const char *solinker_path = symbols.get_realpath(symbols.solinker);
+    if (somain_path == nullptr || solinker_path == nullptr) {
+        LOGW("Frida linker cleanup skipped: linker returned an invalid anchor path.");
+        return FridaHidingResult::kUnsafeLinkerState;
+    }
+
+    size_t link_map_offset = 0;
+    size_t next_offset = 0;
+    size_t size_offset = 0;
+    if (!FindUniqueLinkMapOffset(symbols.solinker, solinker_path, &link_map_offset) ||
+        !FindUniqueNextOffset(symbols.get_head(), symbols.somain, symbols.solinker,
+                              symbols.get_vdso ? symbols.get_vdso() : nullptr, &next_offset) ||
+        !FindUniqueImageSizeOffset(symbols.somain, link_map_offset, &size_offset)) {
+        LOGW("Frida linker cleanup skipped: soinfo layout could not be validated.");
+        return FridaHidingResult::kUnsupportedLinker;
+    }
+
+    const size_t constructors_offset =
+        link_map_offset + sizeof(link_map);
+    if (constructors_offset + sizeof(bool) > kSoinfoScanLimit ||
+        link_map_offset < sizeof(size_t)) {
+        LOGW("Frida linker cleanup skipped: derived soinfo offsets are out of range.");
+        return FridaHidingResult::kUnsupportedLinker;
+    }
+
+    void *target = nullptr;
+    void *current = symbols.get_head();
+    for (size_t i = 0; current != nullptr && i < kMaxSoinfoCount; ++i) {
+        const char *path = symbols.get_realpath(current);
+        if (IsFridaAgentPath(path)) {
+            target = current;
+            LOGI("Frida agent found in linker list: {}", path);
+            break;
+        }
+        current = ReadField<void *>(current, next_offset);
+    }
+
+    if (target == nullptr) return FridaHidingResult::kNoAgent;
+
+    const size_t old_size = ReadField<size_t>(target, size_offset);
+    const bool old_constructors_called = ReadField<bool>(target, constructors_offset);
+    const size_t ref_count_offset = link_map_offset - sizeof(size_t);
+    const size_t ref_count = ReadField<size_t>(target, ref_count_offset);
+
+    // soinfo_unload decrements the local-group root. Refuse ambiguous ownership rather than
+    // corrupting a still-referenced agent or an object with an unexpected constructor state.
+    if (old_size == 0 || old_size > kMaxImageSize || !old_constructors_called || ref_count != 1) {
+        LOGW("Frida agent found but not modified: unexpected soinfo state (size={}, ctors={}, refs={}).",
+             old_size, old_constructors_called, ref_count);
+        return FridaHidingResult::kUnsafeLinkerState;
+    }
+
+    {
+        ScopedProtectedData guard(symbols.guard_ctor, symbols.guard_dtor);
+        WriteField<size_t>(target, size_offset, 0);
+        WriteField<bool>(target, constructors_offset, false);
+        symbols.unload(target);
+    }
+
+    if (IsSoinfoStillLinked(symbols.get_head, symbols.get_realpath, next_offset, target)) {
+        // The linker retained the object (for example, due to a non-root reference count).
+        // Restore fields only while the object is still demonstrably in the live list.
+        ScopedProtectedData guard(symbols.guard_ctor, symbols.guard_dtor);
+        WriteField<size_t>(target, size_offset, old_size);
+        WriteField<bool>(target, constructors_offset, old_constructors_called);
+        LOGW("Frida agent remains linked after soinfo_unload; restored its metadata.");
+        return FridaHidingResult::kUnsafeLinkerState;
+    }
+
+    // The linker unload path updates these counters. Roll them back so its public iterator does
+    // not report a synthetic load/unload pair for the hidden agent.
+    if (symbols.load_counter != nullptr && *symbols.load_counter > 0) {
+        --(*symbols.load_counter);
+    }
+    if (symbols.unload_counter != nullptr && *symbols.unload_counter > 0) {
+        --(*symbols.unload_counter);
+    }
+
+    LOGI("Frida agent removed from linker enumeration; its memory mapping remains intact.");
+    return FridaHidingResult::kHidden;
+}
+
+}  // namespace vector::native
