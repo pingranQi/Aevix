@@ -38,3 +38,33 @@ Suggested capture:
     adb shell monkey -p org.aevix.manager 1
     adb logcat -d -b crash
     adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity'
+
+
+## Frida linker cleanup smoke test
+
+This path is deliberately scoped: it runs only after the daemon returns a Binder for an app, and
+does not run in the Manager or system_server.
+
+1. Test on Android 10, 12, 14, 15, and 16 where available; record API level, build fingerprint,
+   ABI, Frida version, and Aevix commit.
+2. Launch a scoped app with a Frida agent already present in the zygote-derived process. Capture
+   `dl_iterate_phdr` output before and after the Aevix specialization pass.
+3. Confirm the Frida agent no longer appears in linker enumeration when the result is
+   `kHidden`; confirm its `/proc/self/maps` mapping remains present (this feature does not rewrite
+   maps).
+4. Confirm ordinary libraries, app startup, JNI loading, and repeated app launches remain intact.
+5. Test unsupported linker symbols and an agent with a shared/non-root load group; the expected
+   result is a logged skip with no metadata mutation.
+6. Repeat on 32-bit app processes where the platform provides them. Do not infer 32-bit support from
+   a successful arm64-only build.
+
+Capture logs and crashes:
+
+    adb logcat -c
+    adb shell monkey -p <scoped.package> 1
+    adb logcat -d | grep -E 'Frida linker cleanup|Frida agent|Fatal signal'
+    adb logcat -d -b crash
+    adb shell cat /proc/<pid>/maps | grep -i frida
+
+A passing host build is not evidence that private linker offsets match a device. Keep this feature
+under review until the device matrix above is completed.
