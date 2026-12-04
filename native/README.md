@@ -38,7 +38,9 @@ forked. It does not mutate the Zygote parent's linker state. The no-agent path
 uses a read-only `dl_iterate_phdr` check and returns without resolving private
 linker symbols.
 
-When an agent is present, `FridaTraceHandler` resolves the required bionic
+An agent with a TLS module is left untouched because unloading its linker
+metadata can invalidate thread-local state. When a TLS-free agent is present,
+`FridaTraceHandler` resolves the required bionic
 linker entry points through `ElfSymbolCache::GetLinker()`. It discovers the
 relevant `soinfo` and embedded `link_map` offsets at runtime and validates the main executable's
 recorded mapping size against its program headers, then validates the agent's
