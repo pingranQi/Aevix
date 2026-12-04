@@ -67,14 +67,15 @@ assert "dlclose(owner->loader_handle)" in source
 # cannot outlive their owning image. Initialization identity is the stable ELF load bias, not
 # the reusable opaque dlopen handle.
 assert "#include <link.h>" in source
-assert "#include <condition_variable>" in source
 assert "flags | RTLD_NODELETE" in source
 assert source.index("IsRegisteredNativeModule(name)") < source.index("backup(name, effective_flags")
 assert "std::unordered_map<uintptr_t, ModuleInitialization> g_module_initializations" in source
 assert "reinterpret_cast<uintptr_t>(owner_info.dli_fbase)" in source
 assert "g_module_initializations.try_emplace(" in source
-assert "g_module_initialization_cv.wait(lock" in source
-assert "std::this_thread::get_id()" in source
+assert "return g_module_initializations.try_emplace(" in source
+assert "Never wait for user native_init code" in source
+assert "g_module_initialization_cv" not in source
+assert "std::this_thread::get_id()" not in source
 assert "g_initialized_module_handles" not in source
 assert "std::recursive_mutex g_module_dispatch_mutex" not in source
 assert "dispatch_lock" not in source
