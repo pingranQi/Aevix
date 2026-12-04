@@ -14,10 +14,6 @@
 namespace vector::native::trace {
 namespace {
 
-constexpr std::uint32_t kLsposed = 1u << 0;
-constexpr std::uint32_t kVector  = 1u << 1;
-constexpr std::uint32_t kAevix   = 1u << 2;
-
 struct ScanContext {
     const char *stage;
     std::uint32_t found;
@@ -53,8 +49,19 @@ bool ContainsToken(std::string_view text, std::string_view token) noexcept {
 }
 
 bool ContainsLibraryName(std::string_view path, std::string_view name) noexcept {
-    // Library names are commonly prefixed with "lib" and suffixed with ".so".
-    return path.find(name) != std::string_view::npos;
+    // Case-insensitive ASCII comparison; library names are normally lowercase but paths need not be.
+    if (name.empty() || name.size() > path.size()) return false;
+    for (std::size_t i = 0; i <= path.size() - name.size(); ++i) {
+        bool equal = true;
+        for (std::size_t j = 0; j < name.size(); ++j) {
+            if (AsciiLower(path[i + j]) != AsciiLower(name[j])) {
+                equal = false;
+                break;
+            }
+        }
+        if (equal) return true;
+    }
+    return false;
 }
 
 int VisitProgramHeader(dl_phdr_info *info, std::size_t, void *opaque) {
@@ -72,16 +79,17 @@ int VisitProgramHeader(dl_phdr_info *info, std::size_t, void *opaque) {
     if (ContainsToken(path, "lsposed") || ContainsToken(path, "lspd") ||
         ContainsLibraryName(path, "liblspd.so") ||
         ContainsLibraryName(path, "liblsposed.so")) {
-        matched |= kLsposed;
+        matched |= kLsposedMarker;
     }
 
     // Vector and Aevix are descendants of the LSPosed code lineage, not unrelated frameworks.
-    // Their module-directory/name tokens are hints only, never proof of a running framework.
+    // Aevix currently retains module id "zygisk_vector", so its ELF path is indistinguishable
+    // from a Vector build here; this bit is therefore a lineage/name hint, not an identity proof.
     if (ContainsToken(path, "vector") || ContainsLibraryName(path, "libvector.so")) {
-        matched |= kVector;
+        matched |= kVectorMarker;
     }
     if (ContainsToken(path, "aevix") || ContainsLibraryName(path, "libaevix.so")) {
-        matched |= kAevix;
+        matched |= kAevixMarker;
     }
 
     if (matched != 0) {
