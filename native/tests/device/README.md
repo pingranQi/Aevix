@@ -63,6 +63,8 @@ does not run in the Manager or system_server.
    read-only program-header fast path without resolving private linker symbols.
 9. Record dlpi_adds/dlpi_subs before and after cleanup; confirm the inherited load and cleanup
    unload are balanced without 32-bit truncation on either ELF class.
+10. Exercise a synthetic linker-layout fixture with overlapping inferred fields; the handler must
+    return unsupported before writing any linker metadata.
 6. Repeat on 32-bit app processes where the platform provides them. Do not infer 32-bit support from
    a successful arm64-only build.
 
