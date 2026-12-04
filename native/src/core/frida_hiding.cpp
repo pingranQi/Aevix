@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 
 #include "common/logging.h"
 #include "elf/elf_image.h"
@@ -24,6 +25,8 @@ constexpr size_t kMaxImageSize = 1ULL << 30;
 using GetRealpath = const char *(*)(void *);
 using SoinfoGetter = void *(*)();
 using SoinfoUnload = void (*)(void *);
+using GetLocalGroupRoot = void *(*)(void *);
+using GetRefCount = size_t (*)(void *);
 using ProtectedDataGuardFn = void (*)(void *);
 
 struct LinkerSymbols {
@@ -31,6 +34,8 @@ struct LinkerSymbols {
     SoinfoGetter get_head = nullptr;
     SoinfoGetter get_vdso = nullptr;
     SoinfoUnload unload = nullptr;
+    GetLocalGroupRoot get_local_group_root = nullptr;
+    GetRefCount get_ref_count = nullptr;
     ProtectedDataGuardFn guard_ctor = nullptr;
     ProtectedDataGuardFn guard_dtor = nullptr;
     void *somain = nullptr;
@@ -97,6 +102,10 @@ bool ResolveSymbols(const std::shared_ptr<const ElfImage> &linker, LinkerSymbols
     out->get_vdso = linker->getSymbAddress<SoinfoGetter>("__dl__Z15solist_get_vdsov");
     out->unload =
         linker->getSymbPrefixFirstAddress<SoinfoUnload>("__dl__ZL13soinfo_unloadP6soinfo");
+    out->get_local_group_root = linker->getSymbAddress<GetLocalGroupRoot>(
+        "__dl__ZNK6soinfo20get_local_group_rootEv");
+    out->get_ref_count =
+        linker->getSymbAddress<GetRefCount>("__dl__ZNK6soinfo13get_ref_countEv");
 
     out->guard_ctor =
         linker->getSymbAddress<ProtectedDataGuardFn>("__dl__ZN18ProtectedDataGuardC2Ev");
@@ -124,7 +133,8 @@ bool ResolveSymbols(const std::shared_ptr<const ElfImage> &linker, LinkerSymbols
         linker->getSymbAddress<size_t *>("__dl__ZL23g_module_unload_counter");
 
     return out->get_realpath != nullptr && out->get_head != nullptr &&
-           out->unload != nullptr && out->guard_ctor != nullptr &&
+           out->unload != nullptr && out->get_local_group_root != nullptr &&
+           out->get_ref_count != nullptr && out->guard_ctor != nullptr &&
            out->guard_dtor != nullptr && out->somain != nullptr &&
            out->solinker != nullptr;
 }
@@ -191,8 +201,7 @@ bool FindUniqueImageSizeOffset(void *somain, size_t link_map_offset, size_t *out
     return true;
 }
 
-bool IsSoinfoStillLinked(SoinfoGetter get_head, GetRealpath get_realpath,
-                         size_t next_offset, void *target) {
+bool IsSoinfoStillLinked(SoinfoGetter get_head, size_t next_offset, void *target) {
     void *current = get_head();
     for (size_t i = 0; current != nullptr && i < kMaxSoinfoCount; ++i) {
         if (current == target) return true;
@@ -270,13 +279,14 @@ FridaHidingResult HideFridaAgentFromLinker() {
     if (target == nullptr) return FridaHidingResult::kNoAgent;
 
     const size_t old_size = ReadField<size_t>(target, size_offset);
-    const bool old_constructors_called = ReadField<bool>(target, constructors_offset);
-    const size_t ref_count_offset = link_map_offset - sizeof(size_t);
-    const size_t ref_count = ReadField<size_t>(target, ref_count_offset);
+    const uint8_t old_constructors_called = ReadField<uint8_t>(target, constructors_offset);
+    const void *local_group_root = symbols.get_local_group_root(target);
+    const size_t ref_count = symbols.get_ref_count(target);
 
     // soinfo_unload decrements the local-group root. Refuse ambiguous ownership rather than
     // corrupting a still-referenced agent or an object with an unexpected constructor state.
-    if (old_size == 0 || old_size > kMaxImageSize || !old_constructors_called || ref_count != 1) {
+    if (old_size == 0 || old_size > kMaxImageSize || old_constructors_called != 1 ||
+        local_group_root != target || ref_count != 1) {
         LOGW("Frida agent found but not modified: unexpected soinfo state (size={}, ctors={}, refs={}).",
              old_size, old_constructors_called, ref_count);
         return FridaHidingResult::kUnsafeLinkerState;
@@ -285,16 +295,16 @@ FridaHidingResult HideFridaAgentFromLinker() {
     {
         ScopedProtectedData guard(symbols.guard_ctor, symbols.guard_dtor);
         WriteField<size_t>(target, size_offset, 0);
-        WriteField<bool>(target, constructors_offset, false);
+        WriteField<uint8_t>(target, constructors_offset, 0);
         symbols.unload(target);
     }
 
-    if (IsSoinfoStillLinked(symbols.get_head, symbols.get_realpath, next_offset, target)) {
+    if (IsSoinfoStillLinked(symbols.get_head, next_offset, target)) {
         // The linker retained the object (for example, due to a non-root reference count).
         // Restore fields only while the object is still demonstrably in the live list.
         ScopedProtectedData guard(symbols.guard_ctor, symbols.guard_dtor);
         WriteField<size_t>(target, size_offset, old_size);
-        WriteField<bool>(target, constructors_offset, old_constructors_called);
+        WriteField<uint8_t>(target, constructors_offset, old_constructors_called);
         LOGW("Frida agent remains linked after soinfo_unload; restored its metadata.");
         return FridaHidingResult::kUnsafeLinkerState;
     }
