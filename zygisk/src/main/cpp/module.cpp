@@ -12,6 +12,7 @@
 #include <zygisk.hpp>
 
 #include "ipc_bridge.h"
+#include "framework_trace.h"
 
 namespace vector::native::module {
 
@@ -406,6 +407,10 @@ void AevixModule::postAppSpecialize(const zygisk::AppSpecializeArgs *args) {
         LOGE("Framework entry failed in '{}'; this process runs without Xposed.",
              nice_name_str.get());
     }
+    // Inspect public linker enumeration after framework startup. This is diagnostic-only:
+    // never mutate private soinfo lists while ART/JNI trampolines may still reference these ELFs.
+    vector::native::trace::InspectLoadedFrameworks("postAppSpecialize");
+
     // Unconditionally: the ART and JNI hooks were installed before the entry ran, and their
     // trampolines point into this library. Letting it be unloaded now would leave them dangling.
     SetAllowUnload(false);
@@ -510,6 +515,9 @@ void AevixModule::postServerSpecialize(const zygisk::ServerSpecializeArgs *args)
     } else {
         LOGE("Framework entry failed in system_server; it runs without Xposed.");
     }
+    // Same diagnostic pass for system_server; no private linker state is modified.
+    vector::native::trace::InspectLoadedFrameworks("postServerSpecialize");
+
     // See postAppSpecialize: the hooks outlive a failed entry, so the library must stay.
     SetAllowUnload(false);
 }
