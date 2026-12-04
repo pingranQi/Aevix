@@ -334,6 +334,14 @@ FridaTraceStatus HandleFridaLinkerTrace() {
         return FridaTraceStatus::kInvalidState;
     }
 
+    size_t link_map_offset = kInvalidOffset;
+    size_t constructors_offset = kInvalidOffset;
+    if (!FindUniqueConstructorsOffset(solinker, solinker_path, &link_map_offset,
+                                      &constructors_offset)) {
+        LOGW("Frida trace handler: link_map layout validation failed; no changes made.");
+        return FridaTraceStatus::kUnsupported;
+    }
+
     uintptr_t main_load_bias = 0;
     if (!ReadField(somain, link_map_offset + offsetof(struct link_map, l_addr), &main_load_bias)) {
         return FridaTraceStatus::kInvalidState;
@@ -347,12 +355,8 @@ FridaTraceStatus HandleFridaLinkerTrace() {
 
     size_t next_offset = kInvalidOffset;
     size_t size_offset = kInvalidOffset;
-    size_t link_map_offset = kInvalidOffset;
-    size_t constructors_offset = kInvalidOffset;
     if (!FindUniqueNextOffset(head, somain, solinker, vdso, &next_offset) ||
         !FindUniqueSizeOffset(somain, main_image_size, &size_offset) ||
-        !FindUniqueConstructorsOffset(solinker, solinker_path, &link_map_offset,
-                                      &constructors_offset) ||
         RangesOverlap(next_offset, sizeof(void *), size_offset, sizeof(size_t)) ||
         RangesOverlap(next_offset, sizeof(void *), constructors_offset, sizeof(uint8_t)) ||
         RangesOverlap(size_offset, sizeof(size_t), constructors_offset, sizeof(uint8_t))) {
