@@ -20,8 +20,10 @@ pre = module[module.index("void AevixModule::preAppSpecialize"):
 assert "HandleFridaLinkerTrace()" not in pre
 
 # No-agent processes take a read-only fast path; only the two known memfd names match.
-assert "HasFridaAgentInProgramHeaders()" in source
-assert "if (!HasFridaAgentInProgramHeaders()) return FridaTraceStatus::kNotPresent;" in source
+assert "FindFridaAgentInProgramHeaders()" in source
+assert "if (!presence.found) return FridaTraceStatus::kNotPresent;" in source
+assert "if (presence.has_tls)" in source
+assert "info->dlpi_tls_modid != 0" in source
 assert '"/memfd:frida-agent-64.so"' in source
 assert '"/memfd:frida-agent-32.so"' in source
 
