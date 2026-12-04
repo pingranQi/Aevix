@@ -619,6 +619,8 @@ inline static auto do_dlopen_hook =
     // linker namespace without reopening the library from Aevix's namespace.
     const bool registered_module = IsRegisteredNativeModule(name);
     const int effective_flags = registered_module ? (flags | RTLD_NODELETE) : flags;
+    if (registered_module)
+        LOGD("Loading registered native module '{}' with RTLD_NODELETE.", name);
     void *handle = backup(name, effective_flags, extinfo, caller_addr);
     const std::string lib_name = (name != nullptr) ? name : "null";
     LOGV("do_dlopen hook triggered for library: '{}'", lib_name.c_str());
