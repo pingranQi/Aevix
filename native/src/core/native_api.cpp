@@ -5,6 +5,9 @@
 
 #include <new>
 #include <vector>
+#include <condition_variable>
+#include <thread>
+#include <link.h>
 
 #include <yukiplt.h>
 
@@ -13,7 +16,7 @@
 #include <list>
 #include <memory>
 #include <mutex>
-#include <unordered_set>
+#include <unordered_map>
 
 #include "common/logging.h"
 #include "elf/elf_image.h"
@@ -91,15 +94,24 @@ namespace vector::native {
 namespace {
 // Mutex to protect access to the global module lists.
 std::mutex g_module_registry_mutex;
-std::recursive_mutex g_module_dispatch_mutex;
-// Immutable callback snapshots keep the do_dlopen hot path allocation-free.
-using ModuleCallbackSnapshot = std::vector<NativeOnModuleLoaded>;
+struct NativeModuleCallbackEntry {
+    NativeOnModuleLoaded callback{};
+    uintptr_t owner_load_bias{};
+};
+using ModuleCallbackSnapshot = std::vector<NativeModuleCallbackEntry>;
 std::shared_ptr<const ModuleCallbackSnapshot> g_module_loaded_callbacks =
     std::make_shared<const ModuleCallbackSnapshot>();
-// List of native library filenames that are registered as modules.
+
+// Match registered libraries before the original linker call and apply RTLD_NODELETE.
 std::list<std::string> g_module_native_libs;
-// Native modules are process-lifetime registrations; avoid running native_init twice per handle.
-std::unordered_set<void *> g_initialized_module_handles;
+struct ModuleInitialization {
+    enum class State : uint8_t { kInitializing, kComplete };
+    State state{State::kInitializing};
+    std::thread::id owner;
+};
+// Load bias is stable while RTLD_NODELETE is set; opaque dlopen handles may be reused.
+std::unordered_map<uintptr_t, ModuleInitialization> g_module_initializations;
+std::condition_variable g_module_initialization_cv;
 
 // A smart pointer to a memory page that will hold the NativeAPIEntries struct.
 std::unique_ptr<void, std::function<void(void *)>> g_api_page(
@@ -307,7 +319,11 @@ int HookPltWithFallback(const char *image, const char *symbol, void *replace, vo
     void *loader_handle = dlopen(image, RTLD_NOW | RTLD_NOLOAD);
     if (loader_handle == nullptr) return plt_status;
     void *target = dlsym(loader_handle, symbol);
-    if (target == nullptr) {
+    Dl_info target_info{};
+    if (target == nullptr || !dladdr(target, &target_info) ||
+        !IsSymbolOwnedByImage(image, target_info)) {
+        LOGW("Inline fallback rejected for {}:{} because dlsym did not resolve inside the requested image.",
+             image, symbol);
         dlclose(loader_handle);
         return plt_status;
     }
@@ -512,75 +528,165 @@ void RegisterNativeLib(const std::string &library_name) {
 }
 
 bool HasEnding(std::string_view fullString, std::string_view ending) {
-    if (fullString.length() >= ending.length()) {
-        return (fullString.compare(fullString.length() - ending.length(), std::string_view::npos,
-                                   ending) == 0);
+    return fullString.size() >= ending.size() &&
+           fullString.compare(fullString.size() - ending.size(), ending.size(), ending) == 0;
+}
+
+bool IsRegisteredNativeModule(const char *name) {
+    if (name == nullptr) return false;
+    const std::string_view loaded_name{name};
+    std::lock_guard<std::mutex> lock(g_module_registry_mutex);
+    return std::any_of(g_module_native_libs.begin(), g_module_native_libs.end(),
+                       [&](const std::string &registered) {
+                           return HasEnding(loaded_name, registered);
+                       });
+}
+
+bool BeginModuleInitialization(uintptr_t load_bias) {
+    std::unique_lock<std::mutex> lock(g_module_registry_mutex);
+    const auto [it, inserted] = g_module_initializations.try_emplace(
+        load_bias, ModuleInitialization{ModuleInitialization::State::kInitializing,
+                                        std::this_thread::get_id()});
+    if (inserted) return true;
+    if (it->second.state == ModuleInitialization::State::kInitializing &&
+        it->second.owner == std::this_thread::get_id()) {
+        // Recursive dlopen from native_init must not wait on itself.
+        return false;
     }
+    g_module_initialization_cv.wait(lock, [&] {
+        const auto current = g_module_initializations.find(load_bias);
+        return current == g_module_initializations.end() ||
+               current->second.state == ModuleInitialization::State::kComplete;
+    });
     return false;
+}
+
+void CompleteModuleInitialization(uintptr_t load_bias) {
+    {
+        std::lock_guard<std::mutex> lock(g_module_registry_mutex);
+        const auto it = g_module_initializations.find(load_bias);
+        if (it != g_module_initializations.end()) {
+            it->second.state = ModuleInitialization::State::kComplete;
+            it->second.owner = {};
+        }
+    }
+    g_module_initialization_cv.notify_all();
+}
+
+void PublishModuleCallback(NativeOnModuleLoaded callback, uintptr_t owner_load_bias,
+                           const char *library_name) {
+    if (callback == nullptr) return;
+    std::lock_guard<std::mutex> lock(g_module_registry_mutex);
+    const auto current =
+        std::atomic_load_explicit(&g_module_loaded_callbacks, std::memory_order_acquire);
+    if (std::any_of(current->begin(), current->end(), [&](const auto &entry) {
+            return entry.owner_load_bias == owner_load_bias;
+        })) {
+        return;
+    }
+    auto next = std::make_shared<ModuleCallbackSnapshot>(*current);
+    next->push_back({callback, owner_load_bias});
+    std::atomic_store_explicit(
+        &g_module_loaded_callbacks,
+        std::shared_ptr<const ModuleCallbackSnapshot>(std::move(next)),
+        std::memory_order_release);
+    LOGI("Initialized native module '{}' (load_bias={:#x}) and registered its callback.",
+         library_name, owner_load_bias);
+}
+
+struct LoadedImageIdentity {
+    std::string_view requested;
+    uintptr_t load_bias{};
+    size_t matches{};
+};
+
+std::string_view ImageBasename(std::string_view path) {
+    const size_t separator = path.find_last_of('/');
+    return separator == std::string_view::npos ? path : path.substr(separator + 1);
+}
+
+bool MatchesLoadedImage(std::string_view requested, std::string_view loaded) {
+    if (requested.empty() || loaded.empty()) return false;
+    if (requested.find('/') == std::string_view::npos)
+        return ImageBasename(requested) == ImageBasename(loaded);
+    return requested == loaded;
+}
+
+int FindLoadedImageCallback(dl_phdr_info *info, size_t, void *opaque) {
+    auto *identity = static_cast<LoadedImageIdentity *>(opaque);
+    if (info == nullptr || info->dlpi_name == nullptr || info->dlpi_name[0] == '\0')
+        return 0;
+    if (MatchesLoadedImage(identity->requested, info->dlpi_name)) {
+        ++identity->matches;
+        identity->load_bias = static_cast<uintptr_t>(info->dlpi_addr);
+    }
+    return 0;
+}
+
+bool IsSymbolOwnedByImage(const char *requested_image, const Dl_info &symbol_info) {
+    if (requested_image == nullptr || symbol_info.dli_fbase == nullptr) return false;
+    LoadedImageIdentity identity{requested_image};
+    (void)dl_iterate_phdr(FindLoadedImageCallback, &identity);
+    return identity.matches == 1 &&
+           reinterpret_cast<void *>(identity.load_bias) == symbol_info.dli_fbase;
 }
 
 inline static auto do_dlopen_hook =
     "__dl__Z9do_dlopenPKciPK17android_dlextinfoPKv"_sym.hook->*
     []<lsplant::Backup auto backup>(const char *name, int flags, const void *extinfo,
                                     const void *caller_addr) static -> void * {
-    void *handle = backup(name, flags, extinfo, caller_addr);
+    // Set NODELETE before the first load. This preserves callback code in the original
+    // linker namespace without reopening the library from Aevix's namespace.
+    const bool registered_module = IsRegisteredNativeModule(name);
+    const int effective_flags = registered_module ? (flags | RTLD_NODELETE) : flags;
+    void *handle = backup(name, effective_flags, extinfo, caller_addr);
     const std::string lib_name = (name != nullptr) ? name : "null";
     LOGV("do_dlopen hook triggered for library: '{}'", lib_name.c_str());
 
     if (handle == nullptr) return nullptr;
 
-    // Preserve serialized module dispatch without holding the registry lock across callbacks.
-    {
-        std::lock_guard<std::recursive_mutex> dispatch_lock(g_module_dispatch_mutex);
-        bool initialize_module = false;
-        {
-            std::lock_guard<std::mutex> lock(g_module_registry_mutex);
-            for (std::string_view module_lib : g_module_native_libs) {
-                if (HasEnding(lib_name, module_lib)) {
-                    initialize_module = g_initialized_module_handles.insert(handle).second;
-                    break;
-                }
-            }
-        }
-
-    // native_init may register more modules or load dependencies; never call it under registry lock.
-    if (initialize_module) {
+    if (registered_module) {
         void *init_sym = dlsym(handle, "native_init");
-        if (init_sym == nullptr) {
-            LOGW("Library '{}' matches a module name but does not export 'native_init'.",
+        Dl_info owner_info{};
+        if (init_sym == nullptr || !dladdr(init_sym, &owner_info) ||
+            owner_info.dli_fbase == nullptr) {
+            LOGW("Cannot identify native_init owner for '{}'; callback registration skipped.",
                  lib_name.c_str());
         } else {
-            auto native_init = reinterpret_cast<NativeInit>(init_sym);
-            if (auto callback = native_init(g_native_api_entries)) {
+            const uintptr_t load_bias = reinterpret_cast<uintptr_t>(owner_info.dli_fbase);
+            bool initialize_module = false;
+            try {
+                initialize_module = BeginModuleInitialization(load_bias);
+            } catch (const std::bad_alloc &) {
+                LOGE("Cannot allocate module-generation state for '{}'.", lib_name.c_str());
+            }
+            if (initialize_module) {
+                NativeOnModuleLoaded callback = nullptr;
                 try {
-                    std::lock_guard<std::mutex> lock(g_module_registry_mutex);
-                    const auto current = std::atomic_load_explicit(&g_module_loaded_callbacks, std::memory_order_acquire);
-                    auto next = std::make_shared<ModuleCallbackSnapshot>(*current);
-                    next->push_back(callback);
-                    std::atomic_store_explicit(&g_module_loaded_callbacks,
-                                               std::shared_ptr<const ModuleCallbackSnapshot>(std::move(next)),
-                                               std::memory_order_release);
-                    LOGI("Initialized native module '{}' and registered its callback.",
-                         lib_name.c_str());
-                } catch (const std::bad_alloc &) {
-                    LOGE("Cannot publish native module callback for '{}': out of memory",
-                         lib_name.c_str());
+                    auto native_init = reinterpret_cast<NativeInit>(init_sym);
+                    callback = native_init(g_native_api_entries);
+                    PublishModuleCallback(callback, load_bias, lib_name.c_str());
+                } catch (...) {
+                    LOGE("native_init for '{}' raised an exception.", lib_name.c_str());
                 }
+                CompleteModuleInitialization(load_bias);
             }
         }
     }
 
-    // Atomic immutable snapshot: no registry lock, vector copy or heap allocation on dlopen.
-    const auto callbacks = std::atomic_load_explicit(&g_module_loaded_callbacks, std::memory_order_acquire);
-    for (const auto &callback : *callbacks) callback(name, handle);
+    // Callbacks are reentrant and may run concurrently on loader threads; no global dispatch lock.
+    const auto callbacks =
+        std::atomic_load_explicit(&g_module_loaded_callbacks, std::memory_order_acquire);
+    for (const auto &entry : *callbacks) {
+        if (entry.callback != nullptr) entry.callback(name, handle);
     }
 
-    // Refresh after the underlying do_dlopen call and module callbacks have completed.
     if (g_plt_rules_initialized.load(std::memory_order_acquire) &&
         !g_plt_rules_suspended.load(std::memory_order_acquire))
         (void)RefreshPltRulesInternal(false);
     return handle;
 };
+
 
 bool InstallNativeAPI(const lsplant::HookHandler &handler) { return handler(do_dlopen_hook); }
 
