@@ -43,10 +43,31 @@ bool WriteField(void *object, size_t offset, const T &value) {
     return true;
 }
 
+bool SamePath(const char *left, const char *right) {
+    if (left == nullptr || right == nullptr) return false;
+    if (std::strcmp(left, right) == 0) return true;
+    if (left[0] == '/' && std::strcmp(left + 1, right) == 0) return true;
+    return right[0] == '/' && std::strcmp(left, right + 1) == 0;
+}
+
 bool IsFridaAgentPath(const char *path) {
-    return path != nullptr &&
-           (std::strcmp(path, "/memfd:frida-agent-64.so") == 0 ||
-            std::strcmp(path, "/memfd:frida-agent-32.so") == 0);
+    return SamePath(path, "/memfd:frida-agent-64.so") ||
+           SamePath(path, "/memfd:frida-agent-32.so");
+}
+
+int FindFridaAgentPhdrCallback(dl_phdr_info *info, size_t, void *opaque) {
+    auto *found = static_cast<bool *>(opaque);
+    if (info != nullptr && found != nullptr && IsFridaAgentPath(info->dlpi_name)) {
+        *found = true;
+        return 1;
+    }
+    return 0;
+}
+
+bool HasFridaAgentInProgramHeaders() {
+    bool found = false;
+    dl_iterate_phdr(FindFridaAgentPhdrCallback, &found);
+    return found;
 }
 
 bool AlignUp(uintptr_t value, uintptr_t alignment, uintptr_t *result) {
@@ -74,7 +95,7 @@ int FindImageSizeCallback(dl_phdr_info *info, size_t, void *opaque) {
     }
 
     if (query->path != nullptr &&
-        (info->dlpi_name == nullptr || std::strcmp(info->dlpi_name, query->path) != 0)) {
+        (info->dlpi_name == nullptr || !SamePath(info->dlpi_name, query->path))) {
         return 0;
     }
 
@@ -230,6 +251,10 @@ private:
 }  // namespace
 
 FridaTraceStatus HandleFridaLinkerTrace() {
+    // Avoid private-symbol resolution and linker metadata scans in the overwhelmingly common
+    // no-Frida case. dl_iterate_phdr is used only as a read-only presence check here.
+    if (!HasFridaAgentInProgramHeaders()) return FridaTraceStatus::kNotPresent;
+
     const auto linker = ElfSymbolCache::GetLinker();
     if (!linker || !linker->IsValid()) {
         LOGW("Frida trace handler: linker ELF image is unavailable.");
@@ -360,7 +385,7 @@ FridaTraceStatus HandleFridaLinkerTrace() {
     if (load_counter != nullptr && *load_counter > 0) --(*load_counter);
     if (unload_counter != nullptr && *unload_counter > 0) --(*unload_counter);
 
-    LOGI("Frida trace handler: removed linker metadata for {}.", agent_path);
+    LOGI("Frida trace handler: removed Frida agent linker metadata.");
     return FridaTraceStatus::kHandled;
 }
 
