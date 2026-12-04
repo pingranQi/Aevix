@@ -83,6 +83,8 @@ using HookFunType = int (*)(void *func, void *replace, void **backup);
 using UnhookFunType = int (*)(void *func);
 
 // Callback function pointer that modules receive, invoked when any library is loaded.
+// Callbacks may run concurrently and reentrantly on loader threads; implementations must be thread-safe.
+// A registered module image is loaded with RTLD_NODELETE so this function pointer remains valid.
 using NativeOnModuleLoaded = void (*)(const char *name, void *handle);
 
 // PLT/GOT hook API. image is an already-loaded soname, basename or exact path.
