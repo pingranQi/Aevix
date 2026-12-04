@@ -47,6 +47,7 @@ for symbol in (
 assert "FindUniqueNextOffset" in source
 assert "FindUniqueSizeOffset" in source
 assert "FindUniqueConstructorsOffset" in source
+assert "link_map_offset + offsetof(struct link_map, l_addr)" in source
 assert "recorded_agent_size != agent_image_size" in source
 assert source.index("recorded_agent_size != agent_image_size") < source.index("WriteField(agent, size_offset")
 assert "RangesOverlap(next_offset" in source
