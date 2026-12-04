@@ -50,6 +50,12 @@ for symbol in (
 assert "YUKIPLT_C_SOURCE_NATIVE_ANDROID_PACKED" in source
 assert "YUKIPLT_C_TYPE_GLOB_DAT" in source
 assert "RTLD_NOLOAD" in source
+assert "dl_iterate_phdr(FindLoadedImageCallback, &identity)" in source
+assert "identity.matches == 1" in source
+assert "reinterpret_cast<void *>(identity.load_bias) == symbol_info.dli_fbase" in source
+assert "IsSymbolOwnedByImage(name, owner_info)" in source
+assert "IsSymbolOwnedByImage(image, target_info)" in source
+assert "Inline fallback rejected" in source
 assert "int RefreshPltRules()" in source
 assert ".version = 4" in source
 
@@ -57,15 +63,26 @@ assert "loader_handle = loader_handle" in source
 assert "dlclose(owner->loader_handle)" in source
 
 # Loader callbacks and module initialization must execute outside the registry lock.
-assert "g_initialized_module_handles.insert(handle).second" in source
+# Registered native libraries are marked NODELETE before the first linker load, so callbacks
+# cannot outlive their owning image. Initialization identity is the stable ELF load bias, not
+# the reusable opaque dlopen handle.
+assert "flags | RTLD_NODELETE" in source
+assert source.index("IsRegisteredNativeModule(name)") < source.index("backup(name, effective_flags")
+assert "std::unordered_map<uintptr_t, ModuleInitialization> g_module_initializations" in source
+assert "reinterpret_cast<uintptr_t>(owner_info.dli_fbase)" in source
+assert "g_module_initializations.try_emplace(" in source
+assert "g_module_initialization_cv.wait(lock" in source
+assert "std::this_thread::get_id()" in source
+assert "g_initialized_module_handles" not in source
+assert "std::recursive_mutex g_module_dispatch_mutex" not in source
+assert "dispatch_lock" not in source
 assert "std::shared_ptr<const ModuleCallbackSnapshot> g_module_loaded_callbacks" in source
 assert "std::atomic_load_explicit(&g_module_loaded_callbacks, std::memory_order_acquire)" in source
 assert "std::atomic_store_explicit(&g_module_loaded_callbacks" in source
-assert "const android_dlextinfo *extinfo" in source
-assert "for (const auto &callback : *callbacks) callback(name, handle);" in source
+assert "for (const auto &entry : *callbacks)" in source
+assert "entry.callback(name, handle)" in source
+assert "const void *extinfo" in source
 assert "callbacks.assign(" not in source
-assert "std::recursive_mutex g_module_dispatch_mutex" in source
-assert "std::lock_guard<std::recursive_mutex> dispatch_lock(g_module_dispatch_mutex)" in source
 assert "std::atomic<bool> g_plt_rules_initialized{false}" in source
 assert "g_plt_rules_initialized.load(std::memory_order_acquire)" in source
 assert "for (const auto &callback : *callbacks) callback(name, handle);" in source
