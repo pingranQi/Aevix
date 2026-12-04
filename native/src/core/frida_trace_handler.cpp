@@ -182,12 +182,13 @@ bool FindUniqueNextOffset(const Soinfo *head, const Soinfo *somain, const Soinfo
 }
 
 bool FindUniqueConstructorsOffset(const Soinfo *solinker, const char *solinker_path,
-                                  size_t *offset) {
+                                  size_t *link_map_offset, size_t *constructors_offset) {
     uintptr_t link_map_tail = 0;
     if (!AlignUp(sizeof(struct link_map), alignof(void *), &link_map_tail)) return false;
 
     bool found = false;
-    size_t candidate = kInvalidOffset;
+    size_t candidate_map = kInvalidOffset;
+    size_t candidate_flag = kInvalidOffset;
     for (size_t current = 0; current + link_map_tail + sizeof(uint8_t) <= kSoinfoScanBytes;
          current += alignof(void *)) {
         const char *link_map_name = nullptr;
@@ -203,11 +204,13 @@ bool FindUniqueConstructorsOffset(const Soinfo *solinker, const char *solinker_p
         }
         if (found) return false;
         found = true;
-        candidate = flag_offset;
+        candidate_map = current;
+        candidate_flag = flag_offset;
     }
 
     if (!found) return false;
-    *offset = candidate;
+    *link_map_offset = candidate_map;
+    *constructors_offset = candidate_flag;
     return true;
 }
 
@@ -332,7 +335,7 @@ FridaTraceStatus HandleFridaLinkerTrace() {
     }
 
     uintptr_t main_load_bias = 0;
-    if (!ReadField(somain, offsetof(struct link_map, l_addr), &main_load_bias)) {
+    if (!ReadField(somain, link_map_offset + offsetof(struct link_map, l_addr), &main_load_bias)) {
         return FridaTraceStatus::kInvalidState;
     }
 
@@ -344,10 +347,12 @@ FridaTraceStatus HandleFridaLinkerTrace() {
 
     size_t next_offset = kInvalidOffset;
     size_t size_offset = kInvalidOffset;
+    size_t link_map_offset = kInvalidOffset;
     size_t constructors_offset = kInvalidOffset;
     if (!FindUniqueNextOffset(head, somain, solinker, vdso, &next_offset) ||
         !FindUniqueSizeOffset(somain, main_image_size, &size_offset) ||
-        !FindUniqueConstructorsOffset(solinker, solinker_path, &constructors_offset) ||
+        !FindUniqueConstructorsOffset(solinker, solinker_path, &link_map_offset,
+                                      &constructors_offset) ||
         RangesOverlap(next_offset, sizeof(void *), size_offset, sizeof(size_t)) ||
         RangesOverlap(next_offset, sizeof(void *), constructors_offset, sizeof(uint8_t)) ||
         RangesOverlap(size_offset, sizeof(size_t), constructors_offset, sizeof(uint8_t))) {
@@ -370,7 +375,7 @@ FridaTraceStatus HandleFridaLinkerTrace() {
     }
 
     uintptr_t agent_load_bias = 0;
-    if (!ReadField(agent, offsetof(struct link_map, l_addr), &agent_load_bias)) {
+    if (!ReadField(agent, link_map_offset + offsetof(struct link_map, l_addr), &agent_load_bias)) {
         return FridaTraceStatus::kInvalidState;
     }
 
