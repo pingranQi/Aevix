@@ -3,8 +3,10 @@
 
 #include <link.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <string_view>
 
 #include <common/logging.h>
@@ -19,6 +21,7 @@ constexpr std::uint32_t kAevix   = 1u << 2;
 struct ScanContext {
     const char *stage;
     std::uint32_t found;
+    std::array<char, 256> first_path{};
 };
 
 bool ContainsAsciiCaseInsensitive(std::string_view text, std::string_view needle) noexcept {
@@ -46,32 +49,30 @@ int VisitProgramHeader(dl_phdr_info *info, std::size_t, void *opaque) {
         return 0;
     }
 
-    // string_view avoids heap allocation in the dl_iterate_phdr callback.
+    // Keep the callback allocation-free and logging-free while the linker is iterating.
     const std::string_view path(info->dlpi_name);
     std::uint32_t matched = 0;
-    const char *label = nullptr;
 
     if (ContainsAsciiCaseInsensitive(path, "lsposed") ||
-        ContainsAsciiCaseInsensitive(path, "lspd") ||
+        ContainsAsciiCaseInsensitive(path, "liblspd") ||
+        ContainsAsciiCaseInsensitive(path, "/lspd/") ||
         ContainsAsciiCaseInsensitive(path, "libxposed")) {
         matched |= kLsposed;
-        label = "LSPosed-family";
     }
     if (ContainsAsciiCaseInsensitive(path, "libvector") ||
         ContainsAsciiCaseInsensitive(path, "/vector/")) {
         matched |= kVector;
-        label = (label == nullptr) ? "Vector" : "multiple-framework-markers";
     }
-    if (ContainsAsciiCaseInsensitive(path, "aevix") ||
-        ContainsAsciiCaseInsensitive(path, "/aevix/")) {
+    if (ContainsAsciiCaseInsensitive(path, "aevix")) {
         matched |= kAevix;
-        label = (label == nullptr) ? "Aevix" : "multiple-framework-markers";
     }
 
     if (matched != 0) {
         context->found |= matched;
-        LOGI("Framework ELF candidate [{}] stage='{}' path='{}'.",
-             label == nullptr ? "unknown" : label, context->stage, info->dlpi_name);
+        if (context->first_path[0] == '\0') {
+            std::snprintf(context->first_path.data(), context->first_path.size(), "%s",
+                          info->dlpi_name);
+        }
     }
     return 0;
 }
@@ -82,6 +83,7 @@ std::uint32_t InspectLoadedFrameworks(const char *stage) {
     ScanContext context{
         .stage = (stage == nullptr || stage[0] == '\0') ? "unspecified" : stage,
         .found = 0,
+        .first_path = {},
     };
 
     // dl_iterate_phdr is a public Bionic interface; unlike private soinfo access,
@@ -90,6 +92,9 @@ std::uint32_t InspectLoadedFrameworks(const char *stage) {
 
     if (context.found == 0) {
         LOGV("No LSPosed/Vector/Aevix ELF name markers found at stage='{}'.", context.stage);
+    } else {
+        LOGI("Framework ELF marker mask=0x{:x} stage='{}' first='{}'.", context.found,
+             context.stage, context.first_path.data());
     }
     return context.found;
 }
