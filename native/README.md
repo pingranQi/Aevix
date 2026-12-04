@@ -52,9 +52,12 @@ not handle a Frida gadget loaded after specialization, renamed agents, runtime
 attach after app startup, Frida threads, sockets, maps, or other indicators.
 The implementation depends on private bionic linker symbols and layout
 conventions, so successful compilation is not proof of runtime compatibility.
-It verifies that `soinfo_unload` actually removed the entry; if bionic only
-decrements a reference count and retains the node, the handler restores the
-metadata fields it changed and reports an unsupported result. Validate on each
+Before calling `soinfo_unload`, it checks the agent's linked state, local
+group root, unloadability, and reference count; linked agents are handled only
+when they are their own unloadable group root with a single reference. It then
+verifies that `soinfo_unload` actually removed the entry; if bionic retains the
+node, the handler restores the metadata and reference count it changed and
+reports an unsupported result. Validate on each
 supported Android release and ABI before enabling it in a production build.
 A linker-layout mismatch is expected to produce a no-op, not a best-effort
 memory write.
