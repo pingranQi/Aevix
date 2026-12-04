@@ -69,6 +69,7 @@ assert "dlclose(owner->loader_handle)" in source
 assert "#include <link.h>" in source
 assert "flags | RTLD_NODELETE" in source
 assert "fullString[offset - 1] == '/'" in source
+assert "ending.find('/') != std::string_view::npos" in source
 assert "Loading registered native module" in source
 assert source.index("IsRegisteredNativeModule(name)") < source.index("backup(name, effective_flags")
 assert "std::unordered_map<uintptr_t, ModuleInitialization> g_module_initializations" in source
