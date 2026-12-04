@@ -19,6 +19,10 @@ using ProtectedDataFn = void (*)();
 using GetRealpathFn = const char *(*)(const Soinfo *);
 using GetSoinfoFn = Soinfo *(*)();
 using SoinfoUnloadFn = void (*)(Soinfo *);
+using SoinfoBoolFn = bool (*)(const Soinfo *);
+using SoinfoRootFn = Soinfo *(*)(const Soinfo *);
+using SoinfoRefCountFn = size_t (*)(const Soinfo *);
+using SoinfoIncrementRefCountFn = size_t (*)(Soinfo *);
 
 constexpr size_t kSoinfoScanBytes = 1024;
 constexpr size_t kMaxSoinfoEntries = 4096;
@@ -281,6 +285,16 @@ FridaTraceStatus HandleFridaLinkerTrace() {
 
     const auto get_realpath = linker->getSymbAddress<GetRealpathFn>(
         "__dl__ZNK6soinfo12get_realpathEv");
+    const auto is_linked =
+        linker->getSymbAddress<SoinfoBoolFn>("__dl__ZNK6soinfo9is_linkedEv");
+    const auto can_unload =
+        linker->getSymbAddress<SoinfoBoolFn>("__dl__ZNK6soinfo10can_unloadEv");
+    const auto get_local_group_root =
+        linker->getSymbAddress<SoinfoRootFn>("__dl__ZNK6soinfo20get_local_group_rootEv");
+    const auto get_ref_count =
+        linker->getSymbAddress<SoinfoRefCountFn>("__dl__ZNK6soinfo13get_ref_countEv");
+    const auto increment_ref_count =
+        linker->getSymbAddress<SoinfoIncrementRefCountFn>("__dl__ZN6soinfo19increment_ref_countEv");
     const auto soinfo_unload =
         linker->getSymbPrefixFirstAddress<SoinfoUnloadFn>("__dl__ZL13soinfo_unloadP6soinfo");
     const auto get_head =
@@ -293,8 +307,10 @@ FridaTraceStatus HandleFridaLinkerTrace() {
         linker->getSymbPrefixFirstAddress<Soinfo **>("__dl__ZL8solinker");
 
     if (protect == nullptr || unprotect == nullptr || get_realpath == nullptr ||
-        soinfo_unload == nullptr || get_head == nullptr || get_vdso == nullptr ||
-        somain_storage == nullptr || solinker_storage == nullptr) {
+        is_linked == nullptr || can_unload == nullptr || get_local_group_root == nullptr ||
+        get_ref_count == nullptr || increment_ref_count == nullptr || soinfo_unload == nullptr ||
+        get_head == nullptr || get_vdso == nullptr || somain_storage == nullptr ||
+        solinker_storage == nullptr) {
         LOGW("Frida trace handler: required private linker symbols are unavailable; skipped.");
         return FridaTraceStatus::kUnsupported;
     }
@@ -370,6 +386,13 @@ FridaTraceStatus HandleFridaLinkerTrace() {
         return FridaTraceStatus::kUnsupported;
     }
 
+    const bool agent_is_linked = is_linked(agent);
+    if (agent_is_linked &&
+        (get_local_group_root(agent) != agent || !can_unload(agent) || get_ref_count(agent) != 1)) {
+        LOGW("Frida trace handler: agent is linked, shared, or NODELETE/GLOBAL; skipped.");
+        return FridaTraceStatus::kUnsupported;
+    }
+
     size_t *load_counter =
         linker->getSymbPrefixFirstAddress<size_t *>("__dl__ZL21g_module_load_counter");
     size_t *unload_counter =
@@ -402,6 +425,7 @@ FridaTraceStatus HandleFridaLinkerTrace() {
         const bool restored_size = WriteField(remaining_agent, size_offset, recorded_agent_size);
         const bool restored_constructors =
             WriteField(remaining_agent, constructors_offset, original_constructors_called);
+        if (agent_is_linked) increment_ref_count(remaining_agent);
         if (!restored_size || !restored_constructors) {
             LOGE("Frida trace handler: failed to roll back retained agent metadata.");
             return FridaTraceStatus::kInvalidState;
