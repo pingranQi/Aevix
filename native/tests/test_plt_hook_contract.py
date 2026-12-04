@@ -58,9 +58,10 @@ assert "dlclose(owner->loader_handle)" in source
 
 # Loader callbacks and module initialization must execute outside the registry lock.
 assert "g_initialized_module_handles.insert(handle).second" in source
-assert "std::atomic<std::shared_ptr<const ModuleCallbackSnapshot>> g_module_loaded_callbacks" in source
-assert "g_module_loaded_callbacks.load(std::memory_order_acquire)" in source
-assert "g_module_loaded_callbacks.store(std::move(next), std::memory_order_release)" in source
+assert "std::shared_ptr<const ModuleCallbackSnapshot> g_module_loaded_callbacks" in source
+assert "std::atomic_load_explicit(&g_module_loaded_callbacks, std::memory_order_acquire)" in source
+assert "std::atomic_store_explicit(&g_module_loaded_callbacks" in source
+assert "const android_dlextinfo *extinfo" in source
 assert "for (const auto &callback : *callbacks) callback(name, handle);" in source
 assert "callbacks.assign(" not in source
 assert "std::recursive_mutex g_module_dispatch_mutex" in source
