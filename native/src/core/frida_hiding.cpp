@@ -208,7 +208,7 @@ bool FindUniqueImageSizeOffset(void *somain, size_t link_map_offset, size_t *out
 
     size_t found = 0;
     size_t found_offset = 0;
-    for (size_t offset = 0; offset + sizeof(size_t) <= 64; offset += alignof(size_t)) {
+    for (size_t offset = 0; offset + sizeof(size_t) <= kSoinfoScanLimit; offset += alignof(size_t)) {
         size_t candidate = 0;
         if (TryReadField(somain, offset, &candidate) && candidate == query.span) {
             ++found;
