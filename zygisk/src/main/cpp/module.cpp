@@ -2,6 +2,7 @@
 #include <common/logging.h>
 #include <core/art_inline_hook_invalidation.h>
 #include <core/context.h>
+#include <core/frida_hiding.h>
 #include <core/native_api.h>
 #include <elf/elf_image.h>
 #include <elf/symbol_cache.h>
@@ -350,6 +351,12 @@ void AevixModule::postAppSpecialize(const zygisk::AppSpecializeArgs *args) {
         LOGD("Not injecting '{}': the daemon has no binder for it.", nice_name_str.get());
         SetAllowUnload(true);
         return;
+    }
+
+    // Run only after the daemon confirms this process is in scope. This keeps unrelated apps and
+    // the manager process untouched while still executing before the framework entry point.
+    if (!is_manager_app_) {
+        (void)HideFridaAgentFromLinker();
     }
 
     // Fetch resources from the manager service.
