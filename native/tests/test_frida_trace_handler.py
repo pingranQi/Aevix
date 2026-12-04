@@ -59,6 +59,7 @@ assert "linker retained the agent; metadata was restored" in source
 assert "removed Frida agent linker metadata" in source
 
 # The documented limitations are part of the feature contract.
-assert "does not handle a Frida gadget loaded after specialization" in readme
+normalized_readme = " ".join(readme.split())
+assert "does not handle a Frida gadget loaded after specialization" in normalized_readme
 assert "fail closed" in readme
 assert "AGPL-3.0" in readme
