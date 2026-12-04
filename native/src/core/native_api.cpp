@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <thread>
 #include <link.h>
+#include <string_view>
 
 #include <yukiplt.h>
 
