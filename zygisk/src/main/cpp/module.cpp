@@ -2,6 +2,7 @@
 #include <common/logging.h>
 #include <core/art_inline_hook_invalidation.h>
 #include <core/context.h>
+#include <core/frida_trace_handler.h>
 #include <core/native_api.h>
 #include <elf/elf_image.h>
 #include <elf/symbol_cache.h>
@@ -332,6 +333,13 @@ void AevixModule::postAppSpecialize(const zygisk::AppSpecializeArgs *args) {
     if (!should_inject_) {
         SetAllowUnload(true);  // Not a target, allow module to be unloaded.
         return;
+    }
+
+    // Run in the forked child: changing the linker list in preAppSpecialize would mutate
+    // the Zygote parent and affect unrelated future children.
+    const auto frida_status = HandleFridaLinkerTrace();
+    if (frida_status == FridaTraceStatus::kHandled) {
+        LOGI("Frida linker trace handling completed for this process.");
     }
 
     if (is_manager_app_) {
