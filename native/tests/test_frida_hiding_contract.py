@@ -28,7 +28,7 @@ assert "symbols.unload(target)" in source
 
 # The implementation only removes linker enumeration; it must not claim maps are hidden.
 assert "its memory mapping remains intact" in source
-assert "does not hide" in readme
+assert "does **not** hide" in readme
 assert "kUnsupportedLinker" in header
 assert "kUnsafeLinkerState" in header
 
