@@ -52,9 +52,12 @@ not handle a Frida gadget loaded after specialization, renamed agents, runtime
 attach after app startup, Frida threads, sockets, maps, or other indicators.
 The implementation depends on private bionic linker symbols and layout
 conventions, so successful compilation is not proof of runtime compatibility.
-Validate on each supported Android release and ABI before enabling it in a
-production build. A linker-layout mismatch is expected to produce a no-op,
-not a best-effort memory write.
+It verifies that `soinfo_unload` actually removed the entry; if bionic only
+decrements a reference count and retains the node, the handler restores the
+metadata fields it changed and reports an unsupported result. Validate on each
+supported Android release and ABI before enabling it in a production build.
+A linker-layout mismatch is expected to produce a no-op, not a best-effort
+memory write.
 
 Behavioral reference: [PerformanC/Treat-Wheel-Zygisk](https://github.com/PerformanC/Treat-Wheel-Zygisk)
 (AGPL-3.0). This implementation is independently authored; no upstream source
