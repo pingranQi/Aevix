@@ -1,7 +1,6 @@
 #include "core/frida_hiding.h"
 
 #include <link.h>
-#include <sys/system_properties.h>
 
 #include <algorithm>
 #include <array>
@@ -259,7 +258,7 @@ FridaHidingResult HideFridaAgentFromLinker() {
     const size_t constructors_offset =
         link_map_offset + sizeof(link_map);
     if (constructors_offset + sizeof(bool) > kSoinfoScanLimit ||
-        link_map_offset < sizeof(size_t)) {
+        link_map_offset == 0) {
         LOGW("Frida linker cleanup skipped: derived soinfo offsets are out of range.");
         return FridaHidingResult::kUnsupportedLinker;
     }
