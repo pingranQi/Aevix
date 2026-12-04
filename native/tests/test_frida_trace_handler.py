@@ -44,8 +44,10 @@ assert "FindUniqueSizeOffset" in source
 assert "FindUniqueConstructorsOffset" in source
 assert "recorded_agent_size != agent_image_size" in source
 assert source.index("recorded_agent_size != agent_image_size") < source.index("WriteField(agent, size_offset")
+assert "RangesOverlap(next_offset" in source
 assert "ProtectedDataScope protected_data(unprotect, protect);" in source
 assert "soinfo_unload(agent);" in source
+assert "linker retained the agent; metadata was restored" in source
 assert "removed Frida agent linker metadata" in source
 
 # The documented limitations are part of the feature contract.
