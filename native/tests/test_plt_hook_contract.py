@@ -68,6 +68,7 @@ assert "dlclose(owner->loader_handle)" in source
 # the reusable opaque dlopen handle.
 assert "#include <link.h>" in source
 assert "flags | RTLD_NODELETE" in source
+assert "Loading registered native module" in source
 assert source.index("IsRegisteredNativeModule(name)") < source.index("backup(name, effective_flags")
 assert "std::unordered_map<uintptr_t, ModuleInitialization> g_module_initializations" in source
 assert "reinterpret_cast<uintptr_t>(owner_info.dli_fbase)" in source
