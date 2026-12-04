@@ -58,19 +58,24 @@ bool IsFridaAgentPath(const char *path) {
            SamePath(path, "/memfd:frida-agent-32.so");
 }
 
+struct FridaPresence {
+    bool found = false;
+    bool has_tls = false;
+};
+
 int FindFridaAgentPhdrCallback(dl_phdr_info *info, size_t, void *opaque) {
-    auto *found = static_cast<bool *>(opaque);
-    if (info != nullptr && found != nullptr && IsFridaAgentPath(info->dlpi_name)) {
-        *found = true;
-        return 1;
+    auto *presence = static_cast<FridaPresence *>(opaque);
+    if (info != nullptr && presence != nullptr && IsFridaAgentPath(info->dlpi_name)) {
+        presence->found = true;
+        presence->has_tls = presence->has_tls || info->dlpi_tls_modid != 0;
     }
     return 0;
 }
 
-bool HasFridaAgentInProgramHeaders() {
-    bool found = false;
-    dl_iterate_phdr(FindFridaAgentPhdrCallback, &found);
-    return found;
+FridaPresence FindFridaAgentInProgramHeaders() {
+    FridaPresence presence;
+    dl_iterate_phdr(FindFridaAgentPhdrCallback, &presence);
+    return presence;
 }
 
 bool AlignUp(uintptr_t value, uintptr_t alignment, uintptr_t *result) {
@@ -263,7 +268,12 @@ private:
 FridaTraceStatus HandleFridaLinkerTrace() {
     // Avoid private-symbol resolution and linker metadata scans in the overwhelmingly common
     // no-Frida case. dl_iterate_phdr is used only as a read-only presence check here.
-    if (!HasFridaAgentInProgramHeaders()) return FridaTraceStatus::kNotPresent;
+    const FridaPresence presence = FindFridaAgentInProgramHeaders();
+    if (!presence.found) return FridaTraceStatus::kNotPresent;
+    if (presence.has_tls) {
+        LOGW("Frida trace handler: agent has a TLS module; refusing linker unload.");
+        return FridaTraceStatus::kUnsupported;
+    }
 
     const auto linker = ElfSymbolCache::GetLinker();
     if (!linker || !linker->IsValid()) {
