@@ -61,6 +61,8 @@ does not run in the Manager or system_server.
    and reference-count helpers are called; verify NODELETE libraries remain usable.
 8. Launch an ordinary scoped app with no Frida agent and confirm the handler returns through its
    read-only program-header fast path without resolving private linker symbols.
+9. Record dlpi_adds/dlpi_subs before and after cleanup; confirm the inherited load and cleanup
+   unload are balanced without 32-bit truncation on either ELF class.
 6. Repeat on 32-bit app processes where the platform provides them. Do not infer 32-bit support from
    a successful arm64-only build.
 
