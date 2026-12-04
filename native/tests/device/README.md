@@ -57,6 +57,10 @@ does not run in the Manager or system_server.
    group; the expected result is a logged skip with no metadata mutation.
 6. Confirm an agent whose recorded soinfo::size differs from its page-aligned PT_LOAD span is
    skipped before any linker metadata is written.
+7. Confirm an agent that reports is_linked=false or can_unload=false is skipped before ownership
+   and reference-count helpers are called; verify NODELETE libraries remain usable.
+8. Launch an ordinary scoped app with no Frida agent and confirm the handler returns through its
+   read-only program-header fast path without resolving private linker symbols.
 6. Repeat on 32-bit app processes where the platform provides them. Do not infer 32-bit support from
    a successful arm64-only build.
 
