@@ -525,8 +525,10 @@ void RegisterNativeLib(const std::string &library_name) {
 }
 
 bool HasEnding(std::string_view fullString, std::string_view ending) {
-    return fullString.size() >= ending.size() &&
-           fullString.compare(fullString.size() - ending.size(), ending.size(), ending) == 0;
+    if (ending.empty() || fullString.size() < ending.size()) return false;
+    const size_t offset = fullString.size() - ending.size();
+    if (fullString.compare(offset, ending.size(), ending) != 0) return false;
+    return offset == 0 || fullString[offset - 1] == '/';
 }
 
 bool IsRegisteredNativeModule(const char *name) {
