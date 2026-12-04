@@ -378,6 +378,11 @@ FridaHidingResult HideFridaAgentFromLinker() {
         LOGW("Frida agent found but its soinfo fields could not be read safely.");
         return FridaHidingResult::kUnsafeLinkerState;
     }
+    // Do not ask ownership/refcount helpers about a node the linker does not consider unloadable.
+    if (!symbols.is_linked(target) || !symbols.can_unload(target)) {
+        LOGW("Frida agent found but linker marks it unlinked or non-unloadable.");
+        return FridaHidingResult::kUnsafeLinkerState;
+    }
     const void *local_group_root = symbols.get_local_group_root(target);
     const size_t ref_count = symbols.get_ref_count(target);
 
@@ -401,8 +406,7 @@ FridaHidingResult HideFridaAgentFromLinker() {
         return FridaHidingResult::kUnsupportedLinker;
     }
 
-    if (!symbols.is_linked(target) || !symbols.can_unload(target) ||
-        old_size == 0 || old_size != agent_span_query.span ||
+    if (old_size == 0 || old_size != agent_span_query.span ||
         old_constructors_called != 1 || local_group_root != target || ref_count != 1) {
         LOGW("Frida agent found but not modified: unexpected soinfo state "
              "(size={}, expected_size={}, ctors={}, linked={}, can_unload={}, refs={}).",
