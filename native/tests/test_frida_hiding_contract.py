@@ -22,6 +22,9 @@ assert "process_vm_readv(getpid()" in source
 assert "TryReadField(current, next_offset, &next)" in source
 assert "std::atoi(sdk_text) < 23" in source
 assert "FindUniqueImageSizeOffset" in source
+assert "bool RangesOverlap(" in source
+assert "RangesOverlap(size_offset, sizeof(size_t), link_map_offset, sizeof(link_map))" in source
+assert "RangesOverlap(next_offset, sizeof(void *), constructors_offset, sizeof(bool))" in source
 assert "dl_iterate_phdr(FindFridaAgentCallback, &presence)" in source
 assert "presence.has_tls" in source
 assert "info->dlpi_tls_modid != 0" in source
