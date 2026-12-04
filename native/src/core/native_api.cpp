@@ -649,7 +649,7 @@ inline static auto do_dlopen_hook =
         void *init_sym = dlsym(handle, "native_init");
         Dl_info owner_info{};
         if (init_sym == nullptr || !dladdr(init_sym, &owner_info) ||
-            owner_info.dli_fbase == nullptr) {
+            !IsSymbolOwnedByImage(name, owner_info)) {
             LOGW("Cannot identify native_init owner for '{}'; callback registration skipped.",
                  lib_name.c_str());
         } else {
