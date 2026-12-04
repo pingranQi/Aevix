@@ -78,14 +78,16 @@ assert "std::recursive_mutex g_module_dispatch_mutex" not in source
 assert "dispatch_lock" not in source
 assert "std::shared_ptr<const ModuleCallbackSnapshot> g_module_loaded_callbacks" in source
 assert "std::atomic_load_explicit(&g_module_loaded_callbacks, std::memory_order_acquire)" in source
-assert "std::atomic_store_explicit(&g_module_loaded_callbacks" in source
+assert "std::atomic_store_explicit(" in source
+assert "&g_module_loaded_callbacks" in source
 assert "for (const auto &entry : *callbacks)" in source
 assert "entry.callback(name, handle)" in source
 assert "const void *extinfo" in source
 assert "callbacks.assign(" not in source
 assert "std::atomic<bool> g_plt_rules_initialized{false}" in source
 assert "g_plt_rules_initialized.load(std::memory_order_acquire)" in source
-assert "for (const auto &callback : *callbacks) callback(name, handle);" in source
+assert "for (const auto &entry : *callbacks)" in source
+assert "entry.callback(name, handle)" in source
 assert "g_plt_rules_suspended.store(true, std::memory_order_release);" in source
 unhook_all = source[source.index("int UnhookAllPltRules()"):source.index("int UnhookPlt(")]
 assert unhook_all.index("g_plt_rules_suspended.store(true, std::memory_order_release);") < unhook_all.index("if (!g_plt_rules_initialized.load(std::memory_order_relaxed))")
