@@ -12,6 +12,8 @@ readme = Path("native/README.md").read_text()
 assert "ElfSymbolCache::GetLinker()" in source
 assert "__dl__ZNK6soinfo12get_realpathEv" in source
 assert "__dl__Z15solist_get_headv" in source
+assert "__dl__Z21solist_get_executablev" in source
+assert "__dl__Z17solist_get_linkerv" in source
 assert "__dl__ZL13soinfo_unloadP6soinfo" in source
 assert "FindUniqueLinkMapOffset" in source
 assert "FindUniqueNextOffset" in source
