@@ -34,6 +34,10 @@ assert "__dl__ZNK6soinfo20get_local_group_rootEv" in source
 assert "__dl__ZNK6soinfo13get_ref_countEv" in source
 assert "__dl__ZNK6soinfo9is_linkedEv" in source
 assert "__dl__ZNK6soinfo10can_unloadEv" in source
+assert 'getSymbAddress<uint64_t *>("__dl__ZL21g_module_load_counter")' in source
+assert 'getSymbAddress<uint64_t *>("__dl__ZL23g_module_unload_counter")' in source
+assert "uint64_t *load_counter" in source
+assert "uint64_t *unload_counter" in source
 assert "local_group_root != target" in source
 assert "ref_count != 1" in source
 assert source.index("if (!symbols.is_linked(target) || !symbols.can_unload(target))") < source.index("symbols.get_local_group_root(target)")
