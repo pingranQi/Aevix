@@ -6,9 +6,11 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <sys/system_properties.h>
 #include <sys/uio.h>
 #include <unistd.h>
 
@@ -252,6 +254,13 @@ private:
 }  // namespace
 
 FridaHidingResult HideFridaAgentFromLinker() {
+    char sdk_text[PROP_VALUE_MAX]{};
+    if (__system_property_get("ro.build.version.sdk", sdk_text) <= 0 ||
+        std::atoi(sdk_text) < 23) {
+        LOGD("Frida linker cleanup skipped: process_vm_readv requires Android API 23 or newer.");
+        return FridaHidingResult::kUnsupportedLinker;
+    }
+
     auto linker = ElfSymbolCache::GetLinker();
     LinkerSymbols symbols;
     if (!ResolveSymbols(linker, &symbols)) {
