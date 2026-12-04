@@ -30,6 +30,11 @@ for symbol in (
     "__dl__ZN18ProtectedDataGuardD2Ev",
     "__dl__ZN18ProtectedDataGuardC2Ev",
     "__dl__ZNK6soinfo12get_realpathEv",
+    "__dl__ZNK6soinfo9is_linkedEv",
+    "__dl__ZNK6soinfo10can_unloadEv",
+    "__dl__ZNK6soinfo20get_local_group_rootEv",
+    "__dl__ZNK6soinfo13get_ref_countEv",
+    "__dl__ZN6soinfo19increment_ref_countEv",
     "__dl__ZL13soinfo_unloadP6soinfo",
     "__dl__Z15solist_get_headv",
     "__dl__Z15solist_get_vdsov",
@@ -45,6 +50,9 @@ assert "FindUniqueConstructorsOffset" in source
 assert "recorded_agent_size != agent_image_size" in source
 assert source.index("recorded_agent_size != agent_image_size") < source.index("WriteField(agent, size_offset")
 assert "RangesOverlap(next_offset" in source
+assert "get_ref_count(agent) != 1" in source
+assert "get_local_group_root(agent) != agent" in source
+assert "increment_ref_count(remaining_agent)" in source
 assert "ProtectedDataScope protected_data(unprotect, protect);" in source
 assert "soinfo_unload(agent);" in source
 assert "linker retained the agent; metadata was restored" in source
