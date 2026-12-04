@@ -36,6 +36,7 @@ assert "__dl__ZNK6soinfo9is_linkedEv" in source
 assert "__dl__ZNK6soinfo10can_unloadEv" in source
 assert "local_group_root != target" in source
 assert "ref_count != 1" in source
+assert source.index("if (!symbols.is_linked(target) || !symbols.can_unload(target))") < source.index("symbols.get_local_group_root(target)")
 assert "ScopedProtectedData guard" in source
 assert "dlclose(handle)" in source
 assert "symbols.unload(target)" not in source
