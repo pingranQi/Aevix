@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <memory>
 
 #include "common/logging.h"
 #include "elf/elf_image.h"
@@ -208,6 +207,10 @@ bool FindUniqueConstructorsOffset(const Soinfo *solinker, const char *solinker_p
     return true;
 }
 
+bool RangesOverlap(size_t left, size_t left_size, size_t right, size_t right_size) {
+    return left < right + right_size && right < left + left_size;
+}
+
 bool FindFridaAgent(Soinfo *head, size_t next_offset, GetRealpathFn get_realpath,
                     Soinfo **agent, const char **agent_path) {
     *agent = nullptr;
@@ -284,9 +287,9 @@ FridaTraceStatus HandleFridaLinkerTrace() {
         linker->getSymbAddress<GetSoinfoFn>("__dl__Z15solist_get_headv");
     const auto get_vdso =
         linker->getSymbAddress<GetSoinfoFn>("__dl__Z15solist_get_vdsov");
-    auto **somain_storage =
+    auto *somain_storage =
         linker->getSymbPrefixFirstAddress<Soinfo **>("__dl__ZL6somain");
-    auto **solinker_storage =
+    auto *solinker_storage =
         linker->getSymbPrefixFirstAddress<Soinfo **>("__dl__ZL8solinker");
 
     if (protect == nullptr || unprotect == nullptr || get_realpath == nullptr ||
@@ -328,7 +331,10 @@ FridaTraceStatus HandleFridaLinkerTrace() {
     size_t constructors_offset = kInvalidOffset;
     if (!FindUniqueNextOffset(head, somain, solinker, vdso, &next_offset) ||
         !FindUniqueSizeOffset(somain, main_image_size, &size_offset) ||
-        !FindUniqueConstructorsOffset(solinker, solinker_path, &constructors_offset)) {
+        !FindUniqueConstructorsOffset(solinker, solinker_path, &constructors_offset) ||
+        RangesOverlap(next_offset, sizeof(void *), size_offset, sizeof(size_t)) ||
+        RangesOverlap(next_offset, sizeof(void *), constructors_offset, sizeof(uint8_t)) ||
+        RangesOverlap(size_offset, sizeof(size_t), constructors_offset, sizeof(uint8_t))) {
         LOGW("Frida trace handler: linker layout validation failed; no changes made.");
         return FridaTraceStatus::kUnsupported;
     }
@@ -354,10 +360,13 @@ FridaTraceStatus HandleFridaLinkerTrace() {
 
     size_t agent_image_size = 0;
     size_t recorded_agent_size = 0;
+    uint8_t original_constructors_called = 0;
     if (!GetLoadedImageSize(agent_path, agent_load_bias, &agent_image_size) ||
         !ReadField(agent, size_offset, &recorded_agent_size) ||
-        recorded_agent_size != agent_image_size) {
-        LOGW("Frida trace handler: agent mapping size does not match linker metadata; skipped.");
+        recorded_agent_size != agent_image_size ||
+        !ReadField(agent, constructors_offset, &original_constructors_called) ||
+        original_constructors_called > 1) {
+        LOGW("Frida trace handler: agent mapping metadata does not validate; skipped.");
         return FridaTraceStatus::kUnsupported;
     }
 
@@ -378,6 +387,27 @@ FridaTraceStatus HandleFridaLinkerTrace() {
             return FridaTraceStatus::kInvalidState;
         }
         soinfo_unload(agent);
+    }
+
+    // soinfo_unload may only decrement an internal reference count. Verify that the node
+    // actually left the list; if it did not, restore the exact metadata we changed.
+    Soinfo *remaining_agent = nullptr;
+    const char *remaining_path = nullptr;
+    if (!FindFridaAgent(get_head(), next_offset, get_realpath, &remaining_agent, &remaining_path)) {
+        LOGE("Frida trace handler: linker list became invalid during unload.");
+        return FridaTraceStatus::kInvalidState;
+    }
+    if (remaining_agent != nullptr) {
+        ProtectedDataScope protected_data(unprotect, protect);
+        const bool restored_size = WriteField(remaining_agent, size_offset, recorded_agent_size);
+        const bool restored_constructors =
+            WriteField(remaining_agent, constructors_offset, original_constructors_called);
+        if (!restored_size || !restored_constructors) {
+            LOGE("Frida trace handler: failed to roll back retained agent metadata.");
+            return FridaTraceStatus::kInvalidState;
+        }
+        LOGW("Frida trace handler: linker retained the agent; metadata was restored.");
+        return FridaTraceStatus::kUnsupported;
     }
 
     // Bionic increments both counters while removing a soinfo; compensate only when the
