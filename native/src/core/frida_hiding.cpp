@@ -265,6 +265,14 @@ bool FindUniqueImageSizeOffset(void *somain, size_t link_map_offset, size_t *out
     return true;
 }
 
+bool RangesOverlap(size_t left, size_t left_size, size_t right, size_t right_size) {
+    if (left_size == 0 || right_size == 0 ||
+        left > SIZE_MAX - left_size || right > SIZE_MAX - right_size) {
+        return true;
+    }
+    return left < right + right_size && right < left + left_size;
+}
+
 enum class LinkCheckResult { kFound, kNotFound, kReadError };
 
 LinkCheckResult IsSoinfoStillLinked(SoinfoGetter get_head, size_t next_offset, void *target) {
@@ -345,6 +353,15 @@ FridaHidingResult HideFridaAgentFromLinker() {
     if (constructors_offset + sizeof(bool) > kSoinfoScanLimit ||
         link_map_offset == 0) {
         LOGW("Frida linker cleanup skipped: derived soinfo offsets are out of range.");
+        return FridaHidingResult::kUnsupportedLinker;
+    }
+
+    if (RangesOverlap(size_offset, sizeof(size_t), link_map_offset, sizeof(link_map)) ||
+        RangesOverlap(size_offset, sizeof(size_t), next_offset, sizeof(void *)) ||
+        RangesOverlap(size_offset, sizeof(size_t), constructors_offset, sizeof(bool)) ||
+        RangesOverlap(next_offset, sizeof(void *), link_map_offset, sizeof(link_map)) ||
+        RangesOverlap(next_offset, sizeof(void *), constructors_offset, sizeof(bool))) {
+        LOGW("Frida linker cleanup skipped: derived soinfo fields overlap.");
         return FridaHidingResult::kUnsupportedLinker;
     }
 
