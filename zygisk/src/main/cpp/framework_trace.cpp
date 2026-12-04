@@ -117,7 +117,8 @@ std::uint32_t InspectLoadedFrameworks(const char *stage) {
     if (context.found == 0) {
         LOGV("No LSPosed/Vector/Aevix path markers found at stage='{}'.", context.stage);
     } else {
-        LOGI("Framework path marker mask=0x{:x} stage='{}' first='{}'.", context.found,
+        // Debug-only: do not publish framework paths to release logcat.
+        LOGD("Framework path marker mask=0x{:x} stage='{}' first='{}'.", context.found,
              context.stage, context.first_path.data());
     }
     return context.found;
