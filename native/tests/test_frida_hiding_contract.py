@@ -14,7 +14,7 @@ assert "__dl__ZNK6soinfo12get_realpathEv" in source
 assert "__dl__Z15solist_get_headv" in source
 assert "__dl__Z21solist_get_executablev" in source
 assert "__dl__Z17solist_get_linkerv" in source
-assert "__dl__ZL13soinfo_unloadP6soinfo" in source
+assert "__dl__ZN6soinfo9to_handleEv" in source
 assert "FindUniqueLinkMapOffset" in source
 assert "FindUniqueNextOffset" in source
 assert "dl_iterate_phdr(FindImageSpan, &query)" in source
@@ -29,7 +29,8 @@ assert "__dl__ZNK6soinfo13get_ref_countEv" in source
 assert "local_group_root != target" in source
 assert "ref_count != 1" in source
 assert "ScopedProtectedData guard" in source
-assert "symbols.unload(target)" in source
+assert "dlclose(handle)" in source
+assert "symbols.unload(target)" not in source
 
 # The implementation only removes linker enumeration; it must not claim maps are hidden.
 assert "its memory mapping remains intact" in source
