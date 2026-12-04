@@ -49,8 +49,8 @@ struct LinkerSymbols {
     ProtectedDataGuardFn guard_dtor = nullptr;
     void *somain = nullptr;
     void *solinker = nullptr;
-    size_t *load_counter = nullptr;
-    size_t *unload_counter = nullptr;
+    uint64_t *load_counter = nullptr;
+    uint64_t *unload_counter = nullptr;
 };
 
 struct PhdrSpanQuery {
@@ -186,9 +186,9 @@ bool ResolveSymbols(const std::shared_ptr<const ElfImage> &linker, LinkerSymbols
                                     : (solinker_slot ? *solinker_slot : nullptr);
 
     out->load_counter =
-        linker->getSymbAddress<size_t *>("__dl__ZL21g_module_load_counter");
+        linker->getSymbAddress<uint64_t *>("__dl__ZL21g_module_load_counter");
     out->unload_counter =
-        linker->getSymbAddress<size_t *>("__dl__ZL23g_module_unload_counter");
+        linker->getSymbAddress<uint64_t *>("__dl__ZL23g_module_unload_counter");
 
     return out->get_realpath != nullptr && out->get_head != nullptr &&
            out->to_handle != nullptr && out->get_local_group_root != nullptr &&
