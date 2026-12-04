@@ -1,5 +1,6 @@
 #include "core/frida_hiding.h"
 
+#include <dlfcn.h>
 #include <link.h>
 
 #include <algorithm>
@@ -27,7 +28,7 @@ constexpr size_t kMaxImageSize = 1ULL << 30;
 
 using GetRealpath = const char *(*)(void *);
 using SoinfoGetter = void *(*)();
-using SoinfoUnload = void (*)(void *);
+using SoinfoToHandle = void *(*)(void *);
 using GetLocalGroupRoot = void *(*)(void *);
 using GetRefCount = size_t (*)(void *);
 using ProtectedDataGuardFn = void (*)(void *);
@@ -38,7 +39,7 @@ struct LinkerSymbols {
     SoinfoGetter get_vdso = nullptr;
     SoinfoGetter get_executable = nullptr;
     SoinfoGetter get_linker = nullptr;
-    SoinfoUnload unload = nullptr;
+    SoinfoToHandle to_handle = nullptr;
     GetLocalGroupRoot get_local_group_root = nullptr;
     GetRefCount get_ref_count = nullptr;
     ProtectedDataGuardFn guard_ctor = nullptr;
@@ -120,8 +121,7 @@ bool ResolveSymbols(const std::shared_ptr<const ElfImage> &linker, LinkerSymbols
     out->get_executable =
         linker->getSymbAddress<SoinfoGetter>("__dl__Z21solist_get_executablev");
     out->get_linker = linker->getSymbAddress<SoinfoGetter>("__dl__Z17solist_get_linkerv");
-    out->unload =
-        linker->getSymbPrefixFirstAddress<SoinfoUnload>("__dl__ZL13soinfo_unloadP6soinfo");
+    out->to_handle = linker->getSymbAddress<SoinfoToHandle>("__dl__ZN6soinfo9to_handleEv");
     out->get_local_group_root = linker->getSymbAddress<GetLocalGroupRoot>(
         "__dl__ZNK6soinfo20get_local_group_rootEv");
     out->get_ref_count =
@@ -155,7 +155,7 @@ bool ResolveSymbols(const std::shared_ptr<const ElfImage> &linker, LinkerSymbols
         linker->getSymbAddress<size_t *>("__dl__ZL23g_module_unload_counter");
 
     return out->get_realpath != nullptr && out->get_head != nullptr &&
-           out->unload != nullptr && out->get_local_group_root != nullptr &&
+           out->to_handle != nullptr && out->get_local_group_root != nullptr &&
            out->get_ref_count != nullptr && out->guard_ctor != nullptr &&
            out->guard_dtor != nullptr && out->somain != nullptr &&
            out->solinker != nullptr;
@@ -344,13 +344,22 @@ FridaHidingResult HideFridaAgentFromLinker() {
         return FridaHidingResult::kUnsafeLinkerState;
     }
 
+    void *handle = nullptr;
     {
         ScopedProtectedData guard(symbols.guard_ctor, symbols.guard_dtor);
+        // soinfo::to_handle() yields the opaque handle accepted by dlclose(), including on
+        // releases where handles are no longer the soinfo address itself.
+        handle = symbols.to_handle(target);
+        if (handle == nullptr) {
+            LOGW("Frida agent found but linker did not provide a valid dlclose handle.");
+            return FridaHidingResult::kUnsafeLinkerState;
+        }
         WriteField<size_t>(target, size_offset, 0);
         WriteField<uint8_t>(target, constructors_offset, 0);
-        symbols.unload(target);
     }
 
+    // Use the public loader entry so Bionic acquires its own linker lock and ProtectedDataGuard.
+    const int close_result = dlclose(handle);
     const LinkCheckResult link_check =
         IsSoinfoStillLinked(symbols.get_head, next_offset, target);
     if (link_check == LinkCheckResult::kFound) {
@@ -358,7 +367,7 @@ FridaHidingResult HideFridaAgentFromLinker() {
         ScopedProtectedData guard(symbols.guard_ctor, symbols.guard_dtor);
         WriteField<size_t>(target, size_offset, old_size);
         WriteField<uint8_t>(target, constructors_offset, old_constructors_called);
-        LOGW("Frida agent remains linked after soinfo_unload; restored its metadata.");
+        LOGW("Frida agent remains linked after dlclose (result={}); restored its metadata.", close_result);
         return FridaHidingResult::kUnsafeLinkerState;
     }
     if (link_check == LinkCheckResult::kReadError) {
@@ -376,6 +385,9 @@ FridaHidingResult HideFridaAgentFromLinker() {
         --(*symbols.unload_counter);
     }
 
+    if (close_result != 0) {
+        LOGW("dlclose returned {} but the Frida soinfo is no longer linked.", close_result);
+    }
     LOGI("Frida agent removed from linker enumeration; its memory mapping remains intact.");
     return FridaHidingResult::kHidden;
 }
