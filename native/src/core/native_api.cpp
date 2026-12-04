@@ -1,8 +1,12 @@
 #include "core/native_api.h"
 
 #include <sys/mman.h>
+#include <android/dlext.h>
 
 #include <new>
+#include <vector>
+#include <link.h>
+#include <string_view>
 
 #include <yukiplt.h>
 
@@ -11,6 +15,7 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <unordered_map>
 
 #include "common/logging.h"
 #include "elf/elf_image.h"
@@ -88,10 +93,22 @@ namespace vector::native {
 namespace {
 // Mutex to protect access to the global module lists.
 std::mutex g_module_registry_mutex;
-// List of callback functions provided by loaded native modules.
-std::list<NativeOnModuleLoaded> g_module_loaded_callbacks;
-// List of native library filenames that are registered as modules.
+struct NativeModuleCallbackEntry {
+    NativeOnModuleLoaded callback{};
+    uintptr_t owner_load_bias{};
+};
+using ModuleCallbackSnapshot = std::vector<NativeModuleCallbackEntry>;
+std::shared_ptr<const ModuleCallbackSnapshot> g_module_loaded_callbacks =
+    std::make_shared<const ModuleCallbackSnapshot>();
+
+// Match registered libraries before the original linker call and apply RTLD_NODELETE.
 std::list<std::string> g_module_native_libs;
+struct ModuleInitialization {
+    enum class State : uint8_t { kInitializing, kComplete };
+    State state{State::kInitializing};
+};
+// Load bias is stable while RTLD_NODELETE is set; opaque dlopen handles may be reused.
+std::unordered_map<uintptr_t, ModuleInitialization> g_module_initializations;
 
 // A smart pointer to a memory page that will hold the NativeAPIEntries struct.
 std::unique_ptr<void, std::function<void(void *)>> g_api_page(
@@ -104,8 +121,79 @@ std::unique_ptr<void, std::function<void(void *)>> g_api_page(
 
 // Each opaque handle owns YukiPLT recovery state until unhook consumes it.
 struct PltHookOwner {
+    enum class Kind : uint8_t { kYukiPlt, kInline };
+    Kind kind{Kind::kYukiPlt};
     yukiplt_c_handle handle{};
+    void *inline_target{};
+    void *loader_handle{};  // Pins the image/dependency graph for an inline fallback.
 };
+
+std::mutex g_plt_rules_mutex;
+yukiplt_c_rules g_plt_rules{};
+std::atomic<bool> g_plt_rules_initialized{false};
+std::atomic<bool> g_plt_rules_suspended{false};
+thread_local bool g_refreshing_plt_rules = false;
+
+bool EnsurePltRules() {
+    if (g_plt_rules_initialized.load(std::memory_order_relaxed)) return true;
+    if (!yukiplt_c_has_feature(YUKIPLT_C_FEATURE_RULES)) return false;
+    const yukiplt_c_error error = yukiplt_c_rules_create(&g_plt_rules);
+    if (error.code != YUKIPLT_C_SUCCESS) {
+        LOGE("YukiPLT RuleSet creation failed: {}", yukiplt_c_error_name(error.code));
+        return false;
+    }
+    g_plt_rules_initialized.store(true, std::memory_order_release);
+    return true;
+}
+
+void DestroyRuleReport(yukiplt_c_rule_report *report) {
+    if (report != nullptr && report->token != 0) {
+        const yukiplt_c_error error = yukiplt_c_rule_report_destroy(report);
+        if (error.code != YUKIPLT_C_SUCCESS)
+            LOGE("YukiPLT rule report destruction failed: {}", yukiplt_c_error_name(error.code));
+    }
+}
+
+void LogRuleReport(const char *operation, const yukiplt_c_error &result,
+                   yukiplt_c_rule_report *report) {
+    if (report == nullptr || report->token == 0) return;
+    yukiplt_c_rule_report_info info{};
+    const yukiplt_c_error query = yukiplt_c_rule_report_get_info(report, &info);
+    if (query.code == YUKIPLT_C_SUCCESS) {
+        if (info.summary.failed != 0 || info.summary.retained != 0) {
+            LOGW("YukiPLT rules {}: attempted={} succeeded={} failed={} retained={}",
+                 operation, info.summary.attempted, info.summary.succeeded,
+                 info.summary.failed, info.summary.retained);
+        } else {
+            LOGD("YukiPLT rules {}: attempted={} succeeded={} failed={} retained={}",
+                 operation, info.summary.attempted, info.summary.succeeded,
+                 info.summary.failed, info.summary.retained);
+        }
+        if (info.preparation_error.code != YUKIPLT_C_SUCCESS)
+            LOGW("YukiPLT rules {} preparation: {} (errno={})", operation,
+                 yukiplt_c_error_name(info.preparation_error.code),
+                 info.preparation_error.sys_errno);
+        if (info.operation_error.code != YUKIPLT_C_SUCCESS)
+            LOGW("YukiPLT rules {} operation: {} (errno={})", operation,
+                 yukiplt_c_error_name(info.operation_error.code),
+                 info.operation_error.sys_errno);
+    } else {
+        LOGW("YukiPLT rules {} report query failed: {}", operation,
+             yukiplt_c_error_name(query.code));
+    }
+    if (result.code != YUKIPLT_C_SUCCESS)
+        LOGW("YukiPLT rules {} returned: {} (errno={})", operation,
+             yukiplt_c_error_name(result.code), result.sys_errno);
+    DestroyRuleReport(report);
+}
+
+bool SupportsFunctionImports(uint32_t sources, uint32_t types) {
+    if (!yukiplt_c_has_feature(YUKIPLT_C_FEATURE_FUNCTION_IMPORTS)) return false;
+    if ((types & YUKIPLT_C_TYPE_GLOB_DAT) != 0 && !YUKIPLT_HAS_GLOB_DAT) return false;
+    constexpr uint32_t rel_sources = YUKIPLT_C_SOURCE_REL | YUKIPLT_C_SOURCE_ANDROID_REL;
+    return (sources & rel_sources) == 0 ||
+           yukiplt_c_has_feature(YUKIPLT_C_FEATURE_REL_IMPORTS);
+}
 
 namespace {
 
@@ -140,22 +228,226 @@ int HookPlt(const char *image, const char *symbol, void *replace, void **backup,
     return static_cast<int>(error.code);
 }
 
-int UnhookPlt(void **opaque_handle) {
-    if (opaque_handle == nullptr || *opaque_handle == nullptr) {
-        return YUKIPLT_C_INVALID_ARGUMENT;
+int HookPltFunction(const char *image, const char *symbol, void *replace, void **backup,
+                    uint32_t sources, uint32_t types, void **out_handle) {
+    if (image == nullptr || image[0] == '\0' || symbol == nullptr || symbol[0] == '\0' ||
+        replace == nullptr || out_handle == nullptr || *out_handle != nullptr ||
+        backup == out_handle || sources == 0 || types == 0) return YUKIPLT_C_INVALID_ARGUMENT;
+    if (!SupportsFunctionImports(sources, types)) return YUKIPLT_C_UNSUPPORTED_FORMAT;
+
+    auto *owner = new (std::nothrow) PltHookOwner{};
+    if (owner == nullptr) return YUKIPLT_C_OUT_OF_MEMORY;
+    yukiplt_c_image target{};
+    yukiplt_c_error error = yukiplt_c_image_from_soname(image, &target);
+    if (error.code == YUKIPLT_C_SUCCESS) {
+        yukiplt_c_function_selector selector = YUKIPLT_C_FUNCTION_SELECTOR(symbol);
+        selector.sources = sources;
+        selector.types = types;
+        error = yukiplt_c_hook_function(&target, &selector, replace, backup, &owner->handle, nullptr);
+    }
+    if (owner->handle.token != 0) *out_handle = owner;
+    else delete owner;
+    if (error.code != YUKIPLT_C_SUCCESS)
+        LOGE("YukiPLT function-import hook failed for {}:{}: {}", image, symbol,
+             yukiplt_c_error_name(error.code));
+    return static_cast<int>(error.code);
+}
+
+int HookPltBatch(const char *image, const NativePltBatchRequest *requests, size_t count,
+                 void **out_handle) {
+    if (image == nullptr || image[0] == '\0' || requests == nullptr || count == 0 || count > 64 ||
+        out_handle == nullptr || *out_handle != nullptr) return YUKIPLT_C_INVALID_ARGUMENT;
+    std::vector<yukiplt_c_function_request> batch;
+    try {
+        batch.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            const auto &request = requests[i];
+            if (request.symbol == nullptr || request.symbol[0] == '\0' || request.replace == nullptr ||
+                request.backup == out_handle || request.relocationSources == 0 ||
+                request.relocationTypes == 0)
+                return YUKIPLT_C_INVALID_ARGUMENT;
+            if (!SupportsFunctionImports(request.relocationSources, request.relocationTypes))
+                return YUKIPLT_C_UNSUPPORTED_FORMAT;
+            yukiplt_c_function_request item{};
+            item.target = YUKIPLT_C_FUNCTION_SELECTOR(request.symbol);
+            item.target.sources = request.relocationSources;
+            item.target.types = request.relocationTypes;
+            item.replacement = request.replace;
+            item.out_original = request.backup;
+            batch.push_back(item);
+        }
+    } catch (const std::bad_alloc &) {
+        return YUKIPLT_C_OUT_OF_MEMORY;
     }
 
+    auto *owner = new (std::nothrow) PltHookOwner{};
+    if (owner == nullptr) return YUKIPLT_C_OUT_OF_MEMORY;
+    yukiplt_c_image target{};
+    yukiplt_c_error error = yukiplt_c_image_from_soname(image, &target);
+    if (error.code == YUKIPLT_C_SUCCESS)
+        error = yukiplt_c_hook_functions(&target, batch.data(), batch.size(), &owner->handle, nullptr);
+    if (owner->handle.token != 0) *out_handle = owner;
+    else delete owner;
+    if (error.code != YUKIPLT_C_SUCCESS)
+        LOGE("YukiPLT batch hook failed for {} ({} requests): {}", image, count,
+             yukiplt_c_error_name(error.code));
+    return static_cast<int>(error.code);
+}
+
+int HookPltWithFallback(const char *image, const char *symbol, void *replace, void **backup,
+                        uint32_t fallback_flags, void **out_handle) {
+    if (image == nullptr || image[0] == '\0' || symbol == nullptr || symbol[0] == '\0' ||
+        replace == nullptr || out_handle == nullptr || *out_handle != nullptr ||
+        backup == out_handle ||
+        (fallback_flags & ~kNativePltAllowInlineFallback) != 0 ||
+        ((fallback_flags & kNativePltAllowInlineFallback) != 0 && backup == nullptr))
+        return YUKIPLT_C_INVALID_ARGUMENT;
+    const uint32_t sources = YUKIPLT_C_SOURCE_JMPREL | YUKIPLT_C_SOURCE_NATIVE_DYNAMIC |
+                             YUKIPLT_C_SOURCE_NATIVE_ANDROID_PACKED;
+    const int plt_status = HookPltFunction(image, symbol, replace, backup, sources,
+                                           YUKIPLT_C_TYPE_NATIVE_FUNCTIONS,
+                                           out_handle);
+    if (plt_status == YUKIPLT_C_SUCCESS || fallback_flags == kNativePltNoInlineFallback ||
+        *out_handle != nullptr ||
+        (plt_status != YUKIPLT_C_SYMBOL_NOT_FOUND &&
+         plt_status != YUKIPLT_C_NO_HASH_TABLE)) return plt_status;
+
+    // Explicit opt-in only: inline fallback affects every caller of the resolved function.
+    void *loader_handle = dlopen(image, RTLD_NOW | RTLD_NOLOAD);
+    if (loader_handle == nullptr) return plt_status;
+    void *target = dlsym(loader_handle, symbol);
+    Dl_info target_info{};
+    if (target == nullptr || !dladdr(target, &target_info) ||
+        !IsSymbolOwnedByImage(image, target_info)) {
+        LOGW("Inline fallback rejected for {}:{} because dlsym did not resolve inside the requested image.",
+             image, symbol);
+        dlclose(loader_handle);
+        return plt_status;
+    }
+
+    auto *owner = new (std::nothrow) PltHookOwner{};
+    if (owner == nullptr) {
+        dlclose(loader_handle);
+        return YUKIPLT_C_OUT_OF_MEMORY;
+    }
+    owner->kind = PltHookOwner::Kind::kInline;
+    owner->inline_target = target;
+    owner->loader_handle = loader_handle;
+    const int inline_status = HookInline(target, replace, backup);
+    if (inline_status != 0) {
+        dlclose(loader_handle);
+        delete owner;
+        return inline_status;
+    }
+    *out_handle = owner;
+    LOGW("PLT fallback enabled for {}:{}; inline hook has process-wide impact", image, symbol);
+    return YUKIPLT_C_SUCCESS;
+}
+
+int AddPltRule(const NativePltRuleConfig *config, uint64_t *out_rule_id) {
+    if (config == nullptr || out_rule_id == nullptr || config->structSize != sizeof(*config) ||
+        config->imageName == nullptr || config->imageName[0] == '\0' ||
+        config->symbol == nullptr || config->symbol[0] == '\0' || config->replace == nullptr ||
+        (config->imageMatch != kNativePltImagePath &&
+         config->imageMatch != kNativePltImageBasename) ||
+        config->relocationSources == 0 || config->relocationTypes == 0 ||
+        (config->originalCapacity != 0 && config->originals == nullptr))
+        return YUKIPLT_C_INVALID_ARGUMENT;
+    if (!SupportsFunctionImports(config->relocationSources, config->relocationTypes))
+        return YUKIPLT_C_UNSUPPORTED_FORMAT;
+
+    if (!yukiplt_c_has_feature(YUKIPLT_C_FEATURE_RULES))
+        return YUKIPLT_C_UNSUPPORTED_FORMAT;
+    std::lock_guard<std::mutex> lock(g_plt_rules_mutex);
+    if (!EnsurePltRules()) return YUKIPLT_C_OUT_OF_MEMORY;
+    yukiplt_c_image_selector image_selector{};
+    image_selector.struct_size = sizeof(image_selector);
+    image_selector.match = config->imageMatch;
+    image_selector.name = config->imageName;
+    yukiplt_c_function_selector selector = YUKIPLT_C_FUNCTION_SELECTOR(config->symbol);
+    selector.sources = config->relocationSources;
+    selector.types = config->relocationTypes;
+    const yukiplt_c_error error = yukiplt_c_rules_add_function(
+        &g_plt_rules, &image_selector, &selector, config->replace, config->originals,
+        config->originalCapacity, out_rule_id);
+    if (error.code != YUKIPLT_C_SUCCESS)
+        LOGE("YukiPLT rule registration failed for {}:{}: {}", config->imageName, config->symbol,
+             yukiplt_c_error_name(error.code));
+    return static_cast<int>(error.code);
+}
+
+int RemovePltRule(uint64_t rule_id) {
+    if (rule_id == 0) return YUKIPLT_C_INVALID_ARGUMENT;
+    std::lock_guard<std::mutex> lock(g_plt_rules_mutex);
+    if (!g_plt_rules_initialized.load(std::memory_order_relaxed)) return YUKIPLT_C_INVALID_ARGUMENT;
+    yukiplt_c_rule_report report{};
+    const yukiplt_c_error error = yukiplt_c_rules_remove(&g_plt_rules, rule_id, &report);
+    LogRuleReport("remove", error, &report);
+    return static_cast<int>(error.code);
+}
+
+int RefreshPltRulesInternal(bool resume_suspended) {
+    if (g_refreshing_plt_rules) return YUKIPLT_C_SUCCESS;
+    std::lock_guard<std::mutex> lock(g_plt_rules_mutex);
+    if (!g_plt_rules_initialized.load(std::memory_order_relaxed)) return YUKIPLT_C_SUCCESS;
+
+    // Explicit refresh may resume rules; loader-triggered refresh must respect unhook-all.
+    if (resume_suspended) {
+        g_plt_rules_suspended.store(false, std::memory_order_release);
+    } else if (g_plt_rules_suspended.load(std::memory_order_acquire)) {
+        return YUKIPLT_C_SUCCESS;
+    }
+
+    g_refreshing_plt_rules = true;
+    yukiplt_c_rule_report report{};
+    const yukiplt_c_error error = yukiplt_c_rules_refresh(&g_plt_rules, &report);
+    LogRuleReport("refresh", error, &report);
+    g_refreshing_plt_rules = false;
+    if (error.code != YUKIPLT_C_SUCCESS)
+        LOGW("YukiPLT rule refresh reported: {}", yukiplt_c_error_name(error.code));
+    return static_cast<int>(error.code);
+}
+
+int RefreshPltRules() {
+    return RefreshPltRulesInternal(true);
+}
+
+int UnhookAllPltRules() {
+    std::lock_guard<std::mutex> lock(g_plt_rules_mutex);
+    // Suspend even before the first rule set exists; later registrations stay dormant until explicit refresh.
+    g_plt_rules_suspended.store(true, std::memory_order_release);
+    if (!g_plt_rules_initialized.load(std::memory_order_relaxed)) return YUKIPLT_C_SUCCESS;
+    yukiplt_c_rule_report report{};
+    const yukiplt_c_error error = yukiplt_c_rules_unhook(&g_plt_rules, &report);
+    LogRuleReport("unhook-all", error, &report);
+    if (error.code == YUKIPLT_C_SUCCESS) {
+        size_t removed = 0;
+        (void)yukiplt_c_rules_prune_history(&g_plt_rules, &removed);
+    }
+    return static_cast<int>(error.code);
+}
+
+int UnhookPlt(void **opaque_handle) {
+    if (opaque_handle == nullptr || *opaque_handle == nullptr)
+        return YUKIPLT_C_INVALID_ARGUMENT;
     auto *owner = static_cast<PltHookOwner *>(*opaque_handle);
+    if (owner->kind == PltHookOwner::Kind::kInline) {
+        const int status = UnhookInline(owner->inline_target);
+        if (status == 0) {
+            if (owner->loader_handle != nullptr) dlclose(owner->loader_handle);
+            delete owner;
+            *opaque_handle = nullptr;
+        }
+        return status;
+    }
     const yukiplt_c_error error = yukiplt_c_unhook(&owner->handle, nullptr, 0);
-    // Success and IMAGE_INVALIDATED consume the token. All other failures retain it for retry.
+    // Success and IMAGE_INVALIDATED consume the token; failures retain it for retry.
     if (owner->handle.token == 0) {
         delete owner;
         *opaque_handle = nullptr;
     }
-
-    if (error.code != YUKIPLT_C_SUCCESS) {
+    if (error.code != YUKIPLT_C_SUCCESS)
         LOGE("YukiPLT PLT unhook failed: {}", yukiplt_c_error_name(error.code));
-    }
     return static_cast<int>(error.code);
 }
 
@@ -174,11 +466,18 @@ void InitializeApiEntries() {
         return;
     }
     auto *entries = new (g_api_page.get()) NativeAPIEntries{
-        .version = 3,
+        .version = 4,
         .hookFunc = &HookInline,
         .unhookFunc = &UnhookInline,
         .hookPltFunc = &HookPlt,
         .unhookPltFunc = &UnhookPlt,
+        .hookPltFunctionFunc = &HookPltFunction,
+        .hookPltBatchFunc = &HookPltBatch,
+        .hookPltWithFallbackFunc = &HookPltWithFallback,
+        .addPltRuleFunc = &AddPltRule,
+        .removePltRuleFunc = &RemovePltRule,
+        .refreshPltRulesFunc = &RefreshPltRules,
+        .unhookAllPltRulesFunc = &UnhookAllPltRules,
     };
     if (mprotect(g_api_page.get(), 4096, PROT_READ) != 0) {
         PLOGE("Failed to mprotect API page to read-only");
@@ -226,50 +525,159 @@ void RegisterNativeLib(const std::string &library_name) {
 }
 
 bool HasEnding(std::string_view fullString, std::string_view ending) {
-    if (fullString.length() >= ending.length()) {
-        return (fullString.compare(fullString.length() - ending.length(), std::string_view::npos,
-                                   ending) == 0);
+    if (ending.empty() || fullString.size() < ending.size()) return false;
+    if (ending.find('/') != std::string_view::npos) return fullString == ending;
+    const size_t offset = fullString.size() - ending.size();
+    if (fullString.compare(offset, ending.size(), ending) != 0) return false;
+    return offset == 0 || fullString[offset - 1] == '/';
+}
+
+bool IsRegisteredNativeModule(const char *name) {
+    if (name == nullptr) return false;
+    const std::string_view loaded_name{name};
+    std::lock_guard<std::mutex> lock(g_module_registry_mutex);
+    return std::any_of(g_module_native_libs.begin(), g_module_native_libs.end(),
+                       [&](const std::string &registered) {
+                           return HasEnding(loaded_name, registered);
+                       });
+}
+
+bool BeginModuleInitialization(uintptr_t load_bias) {
+    std::lock_guard<std::mutex> lock(g_module_registry_mutex);
+    // Never wait for user native_init code: it may itself wait for a worker that enters dlopen.
+    return g_module_initializations.try_emplace(
+        load_bias, ModuleInitialization{ModuleInitialization::State::kInitializing}).second;
+}
+
+void CompleteModuleInitialization(uintptr_t load_bias) {
+    std::lock_guard<std::mutex> lock(g_module_registry_mutex);
+    const auto it = g_module_initializations.find(load_bias);
+    if (it != g_module_initializations.end())
+        it->second.state = ModuleInitialization::State::kComplete;
+}
+
+void PublishModuleCallback(NativeOnModuleLoaded callback, uintptr_t owner_load_bias,
+                           const char *library_name) {
+    if (callback == nullptr) return;
+    std::lock_guard<std::mutex> lock(g_module_registry_mutex);
+    const auto current =
+        std::atomic_load_explicit(&g_module_loaded_callbacks, std::memory_order_acquire);
+    if (std::any_of(current->begin(), current->end(), [&](const auto &entry) {
+            return entry.owner_load_bias == owner_load_bias;
+        })) {
+        return;
     }
-    return false;
+    auto next = std::make_shared<ModuleCallbackSnapshot>(*current);
+    next->push_back({callback, owner_load_bias});
+    std::atomic_store_explicit(
+        &g_module_loaded_callbacks,
+        std::shared_ptr<const ModuleCallbackSnapshot>(std::move(next)),
+        std::memory_order_release);
+    LOGI("Initialized native module '{}' (load_bias={:#x}) and registered its callback.",
+         library_name, owner_load_bias);
+}
+
+struct LoadedImageIdentity {
+    std::string_view requested;
+    uintptr_t load_bias{};
+    size_t matches{};
+};
+
+std::string_view ImageBasename(std::string_view path) {
+    const size_t separator = path.find_last_of('/');
+    return separator == std::string_view::npos ? path : path.substr(separator + 1);
+}
+
+bool MatchesLoadedImage(std::string_view requested, std::string_view loaded) {
+    if (requested.empty() || loaded.empty()) return false;
+    if (requested.find('/') == std::string_view::npos)
+        return ImageBasename(requested) == ImageBasename(loaded);
+    return requested == loaded;
+}
+
+int FindLoadedImageCallback(dl_phdr_info *info, size_t, void *opaque) {
+    auto *identity = static_cast<LoadedImageIdentity *>(opaque);
+    if (info == nullptr || info->dlpi_name == nullptr || info->dlpi_name[0] == '\0')
+        return 0;
+    if (MatchesLoadedImage(identity->requested, info->dlpi_name)) {
+        ++identity->matches;
+        identity->load_bias = static_cast<uintptr_t>(info->dlpi_addr);
+    }
+    return 0;
+}
+
+bool IsSymbolOwnedByImage(const char *requested_image, const Dl_info &symbol_info) {
+    if (requested_image == nullptr || symbol_info.dli_fbase == nullptr) return false;
+    LoadedImageIdentity identity{requested_image};
+    (void)dl_iterate_phdr(FindLoadedImageCallback, &identity);
+    return identity.matches == 1 &&
+           reinterpret_cast<void *>(identity.load_bias) == symbol_info.dli_fbase;
 }
 
 inline static auto do_dlopen_hook =
     "__dl__Z9do_dlopenPKciPK17android_dlextinfoPKv"_sym.hook->*
     []<lsplant::Backup auto backup>(const char *name, int flags, const void *extinfo,
                                     const void *caller_addr) static -> void * {
-    void *handle = backup(name, flags, extinfo, caller_addr);
+    // Set NODELETE before the first load. This preserves callback code in the original
+    // linker namespace without reopening the library from Aevix's namespace.
+    const bool registered_module = IsRegisteredNativeModule(name);
+    const int effective_flags = registered_module ? (flags | RTLD_NODELETE) : flags;
+    if (registered_module)
+        LOGD("Loading registered native module '{}' with RTLD_NODELETE.", name);
+    void *handle = backup(name, effective_flags, extinfo, caller_addr);
     const std::string lib_name = (name != nullptr) ? name : "null";
     LOGV("do_dlopen hook triggered for library: '{}'", lib_name.c_str());
 
     if (handle == nullptr) return nullptr;
 
-    std::lock_guard<std::mutex> lock(g_module_registry_mutex);
-
-    for (std::string_view module_lib : g_module_native_libs) {
-        if (HasEnding(lib_name, module_lib)) {
-            LOGI("Detected registered native module being loaded: '{}'", lib_name.c_str());
-            void *init_sym = dlsym(handle, "native_init");
-            if (init_sym == nullptr) {
-                LOGW("Library '{}' matches a module name but does not export 'native_init'.",
-                     lib_name.c_str());
-                break;
+    if (registered_module) {
+        void *init_sym = dlsym(handle, "native_init");
+        Dl_info owner_info{};
+        if (init_sym == nullptr || !dladdr(init_sym, &owner_info) ||
+            !IsSymbolOwnedByImage(name, owner_info)) {
+            LOGW("Cannot identify native_init owner for '{}'; callback registration skipped.",
+                 lib_name.c_str());
+        } else {
+            const uintptr_t load_bias = reinterpret_cast<uintptr_t>(owner_info.dli_fbase);
+            bool initialize_module = false;
+            try {
+                initialize_module = BeginModuleInitialization(load_bias);
+            } catch (const std::bad_alloc &) {
+                LOGE("Cannot allocate module-generation state for '{}'.", lib_name.c_str());
             }
-            auto native_init = reinterpret_cast<NativeInit>(init_sym);
-            if (auto callback = native_init(g_native_api_entries)) {
-                g_module_loaded_callbacks.push_back(callback);
-                LOGI("Initialized native module '{}' and registered its callback.",
-                     lib_name.c_str());
+            if (initialize_module) {
+                NativeOnModuleLoaded callback = nullptr;
+                try {
+                    auto native_init = reinterpret_cast<NativeInit>(init_sym);
+                    callback = native_init(g_native_api_entries);
+                    PublishModuleCallback(callback, load_bias, lib_name.c_str());
+                } catch (...) {
+                    LOGE("native_init for '{}' raised an exception.", lib_name.c_str());
+                }
+                CompleteModuleInitialization(load_bias);
             }
-            break;
         }
     }
 
-    for (const auto &callback : g_module_loaded_callbacks) {
-        callback(name, handle);
+    // Callbacks are reentrant and may run concurrently on loader threads; no global dispatch lock.
+    const auto callbacks =
+        std::atomic_load_explicit(&g_module_loaded_callbacks, std::memory_order_acquire);
+    for (const auto &entry : *callbacks) {
+        if (entry.callback == nullptr) continue;
+        try {
+            entry.callback(name, handle);
+        } catch (...) {
+            LOGE("Native module callback from load_bias={:#x} threw an exception.",
+                 entry.owner_load_bias);
+        }
     }
 
+    if (g_plt_rules_initialized.load(std::memory_order_acquire) &&
+        !g_plt_rules_suspended.load(std::memory_order_acquire))
+        (void)RefreshPltRulesInternal(false);
     return handle;
 };
+
 
 bool InstallNativeAPI(const lsplant::HookHandler &handler) { return handler(do_dlopen_hook); }
 

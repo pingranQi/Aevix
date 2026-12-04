@@ -38,3 +38,21 @@ Suggested capture:
     adb shell monkey -p org.aevix.manager 1
     adb logcat -d -b crash
     adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity'
+
+## Native module callback lifetime and concurrency
+
+1. Call `NativeAPI.recordNativeEntrypoint("libcallback_fixture.so")` before the fixture's first
+   `System.loadLibrary`; verify logcat reports `RTLD_NODELETE` on the initial load.
+2. Force the module ClassLoader/generation to become unreachable, trigger GC, and load unrelated
+   libraries repeatedly. Verify the callback remains callable and the process does not crash.
+3. Hot reload a fixture from a distinct APK/native-library path. Verify both ELF load biases remain
+   distinct and mapped until process exit; record the expected retained-memory increase.
+4. Trigger concurrent `dlopen` calls from multiple threads while fixture `native_init` performs a
+   controlled reentrant load. Verify there is no global dispatch-lock deadlock and only one
+   `native_init` runs per load bias.
+5. Make a fixture callback reenter `dlopen` and concurrently invoke the same callback from another
+   loader thread. Verify callback state is protected by the fixture itself (Aevix intentionally
+   does not serialize user callbacks).
+6. Create a fixture whose requested symbol exists only in a dependency. Enable inline fallback
+   and verify it is rejected. Repeat with duplicate loaded basenames and verify ambiguous image
+   identity fails closed.
