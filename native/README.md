@@ -40,7 +40,7 @@ linker symbols.
 
 When an agent is present, `FridaTraceHandler` resolves the required bionic
 linker entry points through `ElfSymbolCache::GetLinker()`. It discovers the
-relevant `soinfo` offsets at runtime and validates the main executable's
+relevant `soinfo` and embedded `link_map` offsets at runtime and validates the main executable's
 recorded mapping size against its program headers, then validates the agent's
 mapping size before changing any linker metadata. Missing symbols, ambiguous
 offsets, malformed lists, or size mismatches fail closed and leave the linker
