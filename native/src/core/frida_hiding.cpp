@@ -372,7 +372,7 @@ FridaHidingResult HideFridaAgentFromLinker() {
     }
     if (link_check == LinkCheckResult::kReadError) {
         // The target may already have been freed; never dereference it after an inconclusive walk.
-        LOGW("Frida linker list could not be revalidated after soinfo_unload.");
+        LOGW("Frida linker list could not be revalidated after dlclose.");
         return FridaHidingResult::kUnsafeLinkerState;
     }
 
