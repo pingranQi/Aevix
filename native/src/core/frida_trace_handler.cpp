@@ -397,6 +397,8 @@ FridaTraceStatus HandleFridaLinkerTrace() {
         linker->getSymbPrefixFirstAddress<size_t *>("__dl__ZL21g_module_load_counter");
     size_t *unload_counter =
         linker->getSymbPrefixFirstAddress<size_t *>("__dl__ZL23g_module_unload_counter");
+    const size_t load_count_before = load_counter != nullptr ? *load_counter : 0;
+    const size_t unload_count_before = unload_counter != nullptr ? *unload_counter : 0;
 
     // Keep the mapping alive (size=0), suppress its destructor, then let bionic unlink/free
     // the soinfo node. This mirrors the linker metadata operation, not a dlclose of agent code.
@@ -434,10 +436,17 @@ FridaTraceStatus HandleFridaLinkerTrace() {
         return FridaTraceStatus::kUnsupported;
     }
 
-    // Bionic increments both counters while removing a soinfo; compensate only when the
-    // corresponding private counter exists and is non-zero.
-    if (load_counter != nullptr && *load_counter > 0) --(*load_counter);
-    if (unload_counter != nullptr && *unload_counter > 0) --(*unload_counter);
+    // Restore the visible add/sub counters for every soinfo removed as part of this unload.
+    // The dependency walk can remove more than one entry, so use the actual unload delta.
+    size_t removed_count = 1;
+    if (unload_counter != nullptr && *unload_counter >= unload_count_before) {
+        const size_t unload_delta = *unload_counter - unload_count_before;
+        if (unload_delta > 0) removed_count = unload_delta;
+        *unload_counter = unload_count_before;
+    }
+    if (load_counter != nullptr && load_count_before >= removed_count) {
+        *load_counter = load_count_before - removed_count;
+    }
 
     LOGI("Frida trace handler: removed Frida agent linker metadata.");
     return FridaTraceStatus::kHandled;
