@@ -66,10 +66,16 @@ int FindImageSpan(dl_phdr_info *info, size_t, void *opaque) {
         high = std::max(high, static_cast<ElfW(Addr)>(phdr.p_vaddr + phdr.p_memsz));
     }
 
-    if (low != std::numeric_limits<ElfW(Addr)>::max() && high > low) {
-        query->span = static_cast<size_t>(high - low);
-        query->found = true;
-        return 1;
+    const long page_size = sysconf(_SC_PAGESIZE);
+    if (low != std::numeric_limits<ElfW(Addr)>::max() && high > low && page_size > 0) {
+        const auto page_mask = static_cast<ElfW(Addr)>(page_size - 1);
+        low &= ~page_mask;
+        high = (high + page_mask) & ~page_mask;
+        if (high > low) {
+            query->span = static_cast<size_t>(high - low);
+            query->found = true;
+            return 1;
+        }
     }
     return 0;
 }
