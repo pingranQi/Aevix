@@ -30,6 +30,36 @@ call-site quiescence before reclaiming either. If hook or unhook returns a non-s
 YukiPLT error with a non-null handle, retain it and retry unhook; never discard an indeterminate
 recovery handle. Successful unhook does not wait for replacement calls already in flight.
 
+### Frida linker trace handling
+
+The Zygisk module checks for the inherited `/memfd:frida-agent-32.so` and
+`/memfd:frida-agent-64.so` entries in `postAppSpecialize`, after the child has
+forked. It does not mutate the Zygote parent's linker state. The no-agent path
+uses a read-only `dl_iterate_phdr` check and returns without resolving private
+linker symbols.
+
+When an agent is present, `FridaTraceHandler` resolves the required bionic
+linker entry points through `ElfSymbolCache::GetLinker()`. It discovers the
+relevant `soinfo` offsets at runtime and validates the main executable's
+recorded mapping size against its program headers, then validates the agent's
+mapping size before changing any linker metadata. Missing symbols, ambiguous
+offsets, malformed lists, or size mismatches fail closed and leave the linker
+state untouched.
+
+This is a narrow port of the Treat Wheel behavior, not a general Frida
+cloaking layer. It only handles those two inherited memfd agent names; it does
+not handle a Frida gadget loaded after specialization, renamed agents, runtime
+attach after app startup, Frida threads, sockets, maps, or other indicators.
+The implementation depends on private bionic linker symbols and layout
+conventions, so successful compilation is not proof of runtime compatibility.
+Validate on each supported Android release and ABI before enabling it in a
+production build. A linker-layout mismatch is expected to produce a no-op,
+not a best-effort memory write.
+
+Behavioral reference: [PerformanC/Treat-Wheel-Zygisk](https://github.com/PerformanC/Treat-Wheel-Zygisk)
+(AGPL-3.0). This implementation is independently authored; no upstream source
+file is vendored.
+
 ### `elf` - Symbol Resolution
 
 This module is responsible for runtime symbol lookups in shared libraries, a critical function for native hooking.
