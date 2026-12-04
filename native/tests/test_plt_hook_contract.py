@@ -66,6 +66,8 @@ assert "dlclose(owner->loader_handle)" in source
 # Registered native libraries are marked NODELETE before the first linker load, so callbacks
 # cannot outlive their owning image. Initialization identity is the stable ELF load bias, not
 # the reusable opaque dlopen handle.
+assert "#include <link.h>" in source
+assert "#include <condition_variable>" in source
 assert "flags | RTLD_NODELETE" in source
 assert source.index("IsRegisteredNativeModule(name)") < source.index("backup(name, effective_flags")
 assert "std::unordered_map<uintptr_t, ModuleInitialization> g_module_initializations" in source
@@ -76,6 +78,7 @@ assert "std::this_thread::get_id()" in source
 assert "g_initialized_module_handles" not in source
 assert "std::recursive_mutex g_module_dispatch_mutex" not in source
 assert "dispatch_lock" not in source
+assert "g_module_dispatch_mutex" not in source
 assert "std::shared_ptr<const ModuleCallbackSnapshot> g_module_loaded_callbacks" in source
 assert "std::atomic_load_explicit(&g_module_loaded_callbacks, std::memory_order_acquire)" in source
 assert "std::atomic_store_explicit(" in source
