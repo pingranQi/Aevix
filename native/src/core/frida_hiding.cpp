@@ -9,6 +9,8 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <sys/uio.h>
+#include <unistd.h>
 
 #include "common/logging.h"
 #include "elf/elf_image.h"
@@ -83,8 +85,13 @@ bool IsFridaAgentPath(const char *path) {
 }
 
 template <typename T>
-T ReadField(void *object, size_t offset) {
-    return *reinterpret_cast<T *>(reinterpret_cast<uintptr_t>(object) + offset);
+bool TryReadField(void *object, size_t offset, T *out) {
+    if (object == nullptr || out == nullptr) return false;
+    const uintptr_t address = reinterpret_cast<uintptr_t>(object) + offset;
+    iovec local{.iov_base = out, .iov_len = sizeof(T)};
+    iovec remote{.iov_base = reinterpret_cast<void *>(address), .iov_len = sizeof(T)};
+    return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) ==
+           static_cast<ssize_t>(sizeof(T));
 }
 
 template <typename T>
@@ -146,7 +153,8 @@ bool FindUniqueLinkMapOffset(void *soinfo, const char *realpath, size_t *out_off
     constexpr size_t name_offset = offsetof(link_map, l_name);
     for (size_t offset = 0; offset + name_offset + sizeof(const char *) <= kSoinfoScanLimit;
          offset += alignof(void *)) {
-        if (ReadField<const char *>(soinfo, offset + name_offset) == realpath) {
+        const char *candidate = nullptr;
+        if (TryReadField(soinfo, offset + name_offset, &candidate) && candidate == realpath) {
             ++found;
             found_offset = offset;
         }
@@ -164,7 +172,8 @@ bool FindUniqueNextOffset(void *head, void *somain, void *solinker, void *vdso,
     size_t found_offset = 0;
     for (size_t offset = 0; offset + sizeof(void *) <= kSoinfoScanLimit;
          offset += alignof(void *)) {
-        void *candidate = ReadField<void *>(head, offset);
+        void *candidate = nullptr;
+        if (!TryReadField(head, offset, &candidate)) continue;
         if (candidate == somain || candidate == solinker || (vdso != nullptr && candidate == vdso)) {
             ++found;
             found_offset = offset;
@@ -181,8 +190,10 @@ bool FindUniqueImageSizeOffset(void *somain, size_t link_map_offset, size_t *out
         return false;
     }
 
-    const ElfW(Addr) load_bias =
-        ReadField<ElfW(Addr)>(somain, link_map_offset + offsetof(link_map, l_addr));
+    ElfW(Addr) load_bias = 0;
+    if (!TryReadField(somain, link_map_offset + offsetof(link_map, l_addr), &load_bias)) {
+        return false;
+    }
     PhdrSpanQuery query{.load_bias = load_bias};
     dl_iterate_phdr(FindImageSpan, &query);
     if (!query.found || query.span < 4096 || query.span > kMaxImageSize) return false;
@@ -190,7 +201,8 @@ bool FindUniqueImageSizeOffset(void *somain, size_t link_map_offset, size_t *out
     size_t found = 0;
     size_t found_offset = 0;
     for (size_t offset = 0; offset + sizeof(size_t) <= 64; offset += alignof(size_t)) {
-        if (ReadField<size_t>(somain, offset) == query.span) {
+        size_t candidate = 0;
+        if (TryReadField(somain, offset, &candidate) && candidate == query.span) {
             ++found;
             found_offset = offset;
         }
@@ -200,13 +212,17 @@ bool FindUniqueImageSizeOffset(void *somain, size_t link_map_offset, size_t *out
     return true;
 }
 
-bool IsSoinfoStillLinked(SoinfoGetter get_head, size_t next_offset, void *target) {
+enum class LinkCheckResult { kFound, kNotFound, kReadError };
+
+LinkCheckResult IsSoinfoStillLinked(SoinfoGetter get_head, size_t next_offset, void *target) {
     void *current = get_head();
     for (size_t i = 0; current != nullptr && i < kMaxSoinfoCount; ++i) {
-        if (current == target) return true;
-        current = ReadField<void *>(current, next_offset);
+        if (current == target) return LinkCheckResult::kFound;
+        void *next = nullptr;
+        if (!TryReadField(current, next_offset, &next)) return LinkCheckResult::kReadError;
+        current = next;
     }
-    return false;
+    return current == nullptr ? LinkCheckResult::kNotFound : LinkCheckResult::kReadError;
 }
 
 class ScopedProtectedData {
@@ -277,8 +293,13 @@ FridaHidingResult HideFridaAgentFromLinker() {
 
     if (target == nullptr) return FridaHidingResult::kNoAgent;
 
-    const size_t old_size = ReadField<size_t>(target, size_offset);
-    const uint8_t old_constructors_called = ReadField<uint8_t>(target, constructors_offset);
+    size_t old_size = 0;
+    uint8_t old_constructors_called = 0;
+    if (!TryReadField(target, size_offset, &old_size) ||
+        !TryReadField(target, constructors_offset, &old_constructors_called)) {
+        LOGW("Frida agent found but its soinfo fields could not be read safely.");
+        return FridaHidingResult::kUnsafeLinkerState;
+    }
     const void *local_group_root = symbols.get_local_group_root(target);
     const size_t ref_count = symbols.get_ref_count(target);
 
@@ -298,13 +319,19 @@ FridaHidingResult HideFridaAgentFromLinker() {
         symbols.unload(target);
     }
 
-    if (IsSoinfoStillLinked(symbols.get_head, next_offset, target)) {
-        // The linker retained the object (for example, due to a non-root reference count).
-        // Restore fields only while the object is still demonstrably in the live list.
+    const LinkCheckResult link_check =
+        IsSoinfoStillLinked(symbols.get_head, next_offset, target);
+    if (link_check == LinkCheckResult::kFound) {
+        // Restore fields only while the object is demonstrably still in the live list.
         ScopedProtectedData guard(symbols.guard_ctor, symbols.guard_dtor);
         WriteField<size_t>(target, size_offset, old_size);
         WriteField<uint8_t>(target, constructors_offset, old_constructors_called);
         LOGW("Frida agent remains linked after soinfo_unload; restored its metadata.");
+        return FridaHidingResult::kUnsafeLinkerState;
+    }
+    if (link_check == LinkCheckResult::kReadError) {
+        // The target may already have been freed; never dereference it after an inconclusive walk.
+        LOGW("Frida linker list could not be revalidated after soinfo_unload.");
         return FridaHidingResult::kUnsafeLinkerState;
     }
 
