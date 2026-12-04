@@ -36,6 +36,8 @@ struct LinkerSymbols {
     GetRealpath get_realpath = nullptr;
     SoinfoGetter get_head = nullptr;
     SoinfoGetter get_vdso = nullptr;
+    SoinfoGetter get_executable = nullptr;
+    SoinfoGetter get_linker = nullptr;
     SoinfoUnload unload = nullptr;
     GetLocalGroupRoot get_local_group_root = nullptr;
     GetRefCount get_ref_count = nullptr;
@@ -114,6 +116,10 @@ bool ResolveSymbols(const std::shared_ptr<const ElfImage> &linker, LinkerSymbols
         linker->getSymbAddress<GetRealpath>("__dl__ZNK6soinfo12get_realpathEv");
     out->get_head = linker->getSymbAddress<SoinfoGetter>("__dl__Z15solist_get_headv");
     out->get_vdso = linker->getSymbAddress<SoinfoGetter>("__dl__Z15solist_get_vdsov");
+    // Android 16 renamed the somain/solinker accessors; retain the legacy global fallback.
+    out->get_executable =
+        linker->getSymbAddress<SoinfoGetter>("__dl__Z21solist_get_executablev");
+    out->get_linker = linker->getSymbAddress<SoinfoGetter>("__dl__Z17solist_get_linkerv");
     out->unload =
         linker->getSymbPrefixFirstAddress<SoinfoUnload>("__dl__ZL13soinfo_unloadP6soinfo");
     out->get_local_group_root = linker->getSymbAddress<GetLocalGroupRoot>(
@@ -138,8 +144,10 @@ bool ResolveSymbols(const std::shared_ptr<const ElfImage> &linker, LinkerSymbols
         linker->getSymbPrefixFirstAddress<void **>("__dl__ZL6somain");
     auto **solinker_slot =
         linker->getSymbPrefixFirstAddress<void **>("__dl__ZL8solinker");
-    out->somain = somain_slot ? *somain_slot : nullptr;
-    out->solinker = solinker_slot ? *solinker_slot : nullptr;
+    out->somain = out->get_executable ? out->get_executable()
+                                       : (somain_slot ? *somain_slot : nullptr);
+    out->solinker = out->get_linker ? out->get_linker()
+                                    : (solinker_slot ? *solinker_slot : nullptr);
 
     out->load_counter =
         linker->getSymbAddress<size_t *>("__dl__ZL21g_module_load_counter");
