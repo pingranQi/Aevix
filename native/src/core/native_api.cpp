@@ -5,8 +5,6 @@
 
 #include <new>
 #include <vector>
-#include <condition_variable>
-#include <thread>
 #include <link.h>
 #include <string_view>
 
@@ -108,11 +106,9 @@ std::list<std::string> g_module_native_libs;
 struct ModuleInitialization {
     enum class State : uint8_t { kInitializing, kComplete };
     State state{State::kInitializing};
-    std::thread::id owner;
 };
 // Load bias is stable while RTLD_NODELETE is set; opaque dlopen handles may be reused.
 std::unordered_map<uintptr_t, ModuleInitialization> g_module_initializations;
-std::condition_variable g_module_initialization_cv;
 
 // A smart pointer to a memory page that will hold the NativeAPIEntries struct.
 std::unique_ptr<void, std::function<void(void *)>> g_api_page(
@@ -544,34 +540,17 @@ bool IsRegisteredNativeModule(const char *name) {
 }
 
 bool BeginModuleInitialization(uintptr_t load_bias) {
-    std::unique_lock<std::mutex> lock(g_module_registry_mutex);
-    const auto [it, inserted] = g_module_initializations.try_emplace(
-        load_bias, ModuleInitialization{ModuleInitialization::State::kInitializing,
-                                        std::this_thread::get_id()});
-    if (inserted) return true;
-    if (it->second.state == ModuleInitialization::State::kInitializing &&
-        it->second.owner == std::this_thread::get_id()) {
-        // Recursive dlopen from native_init must not wait on itself.
-        return false;
-    }
-    g_module_initialization_cv.wait(lock, [&] {
-        const auto current = g_module_initializations.find(load_bias);
-        return current == g_module_initializations.end() ||
-               current->second.state == ModuleInitialization::State::kComplete;
-    });
-    return false;
+    std::lock_guard<std::mutex> lock(g_module_registry_mutex);
+    // Never wait for user native_init code: it may itself wait for a worker that enters dlopen.
+    return g_module_initializations.try_emplace(
+        load_bias, ModuleInitialization{ModuleInitialization::State::kInitializing}).second;
 }
 
 void CompleteModuleInitialization(uintptr_t load_bias) {
-    {
-        std::lock_guard<std::mutex> lock(g_module_registry_mutex);
-        const auto it = g_module_initializations.find(load_bias);
-        if (it != g_module_initializations.end()) {
-            it->second.state = ModuleInitialization::State::kComplete;
-            it->second.owner = {};
-        }
-    }
-    g_module_initialization_cv.notify_all();
+    std::lock_guard<std::mutex> lock(g_module_registry_mutex);
+    const auto it = g_module_initializations.find(load_bias);
+    if (it != g_module_initializations.end())
+        it->second.state = ModuleInitialization::State::kComplete;
 }
 
 void PublishModuleCallback(NativeOnModuleLoaded callback, uintptr_t owner_load_bias,
