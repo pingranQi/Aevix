@@ -303,9 +303,18 @@ FridaHidingResult HideFridaAgentFromLinker() {
             LOGI("Frida agent found in linker list: {}", path);
             break;
         }
-        current = ReadField<void *>(current, next_offset);
+        void *next = nullptr;
+        if (!TryReadField(current, next_offset, &next)) {
+            LOGW("Frida linker cleanup skipped: soinfo chain could not be read safely.");
+            return FridaHidingResult::kUnsafeLinkerState;
+        }
+        current = next;
     }
 
+    if (current != nullptr) {
+        LOGW("Frida linker cleanup skipped: soinfo chain exceeded the traversal limit.");
+        return FridaHidingResult::kUnsafeLinkerState;
+    }
     if (target == nullptr) return FridaHidingResult::kNoAgent;
 
     size_t old_size = 0;
