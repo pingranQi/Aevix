@@ -31,6 +31,7 @@ using SoinfoGetter = void *(*)();
 using SoinfoToHandle = void *(*)(void *);
 using GetLocalGroupRoot = void *(*)(void *);
 using GetRefCount = size_t (*)(void *);
+using SoinfoBoolFn = bool (*)(void *);
 using ProtectedDataGuardFn = void (*)(void *);
 
 struct LinkerSymbols {
@@ -42,6 +43,8 @@ struct LinkerSymbols {
     SoinfoToHandle to_handle = nullptr;
     GetLocalGroupRoot get_local_group_root = nullptr;
     GetRefCount get_ref_count = nullptr;
+    SoinfoBoolFn is_linked = nullptr;
+    SoinfoBoolFn can_unload = nullptr;
     ProtectedDataGuardFn guard_ctor = nullptr;
     ProtectedDataGuardFn guard_dtor = nullptr;
     void *somain = nullptr;
@@ -52,13 +55,25 @@ struct LinkerSymbols {
 
 struct PhdrSpanQuery {
     ElfW(Addr) load_bias = 0;
+    const char *expected_path = nullptr;
     size_t span = 0;
     bool found = false;
+};
+
+struct FridaAgentPresence {
+    size_t count = 0;
+    bool has_tls = false;
+    ElfW(Addr) load_bias = 0;
+    const char *path = nullptr;
 };
 
 int FindImageSpan(dl_phdr_info *info, size_t, void *opaque) {
     auto *query = static_cast<PhdrSpanQuery *>(opaque);
     if (info == nullptr || query == nullptr || info->dlpi_addr != query->load_bias) {
+        return 0;
+    }
+    if (query->expected_path != nullptr &&
+        (info->dlpi_name == nullptr || std::strcmp(info->dlpi_name, query->expected_path) != 0)) {
         return 0;
     }
 
@@ -72,9 +87,11 @@ int FindImageSpan(dl_phdr_info *info, size_t, void *opaque) {
     }
 
     const long page_size = sysconf(_SC_PAGESIZE);
-    if (low != std::numeric_limits<ElfW(Addr)>::max() && high > low && page_size > 0) {
+    if (low != std::numeric_limits<ElfW(Addr)>::max() && high > low && page_size > 0 &&
+        (page_size & (page_size - 1)) == 0) {
         const auto page_mask = static_cast<ElfW(Addr)>(page_size - 1);
         low &= ~page_mask;
+        if (high > std::numeric_limits<ElfW(Addr)>::max() - page_mask) return 0;
         high = (high + page_mask) & ~page_mask;
         if (high > low) {
             query->span = static_cast<size_t>(high - low);
@@ -93,6 +110,21 @@ bool IsFridaAgentPath(const char *path) {
     return length > sizeof(kPrefix) - 1 + sizeof(kSuffix) - 1 &&
            std::strncmp(path, kPrefix, sizeof(kPrefix) - 1) == 0 &&
            std::strcmp(path + length - (sizeof(kSuffix) - 1), kSuffix) == 0;
+}
+
+int FindFridaAgentCallback(dl_phdr_info *info, size_t, void *opaque) {
+    auto *presence = static_cast<FridaAgentPresence *>(opaque);
+    if (info == nullptr || presence == nullptr || !IsFridaAgentPath(info->dlpi_name)) {
+        return 0;
+    }
+
+    ++presence->count;
+    presence->has_tls = presence->has_tls || info->dlpi_tls_modid != 0;
+    if (presence->count == 1) {
+        presence->load_bias = info->dlpi_addr;
+        presence->path = info->dlpi_name;
+    }
+    return 0;
 }
 
 template <typename T>
@@ -126,6 +158,10 @@ bool ResolveSymbols(const std::shared_ptr<const ElfImage> &linker, LinkerSymbols
         "__dl__ZNK6soinfo20get_local_group_rootEv");
     out->get_ref_count =
         linker->getSymbAddress<GetRefCount>("__dl__ZNK6soinfo13get_ref_countEv");
+    out->is_linked =
+        linker->getSymbAddress<SoinfoBoolFn>("__dl__ZNK6soinfo9is_linkedEv");
+    out->can_unload =
+        linker->getSymbAddress<SoinfoBoolFn>("__dl__ZNK6soinfo10can_unloadEv");
 
     out->guard_ctor =
         linker->getSymbAddress<ProtectedDataGuardFn>("__dl__ZN18ProtectedDataGuardC2Ev");
@@ -156,7 +192,8 @@ bool ResolveSymbols(const std::shared_ptr<const ElfImage> &linker, LinkerSymbols
 
     return out->get_realpath != nullptr && out->get_head != nullptr &&
            out->to_handle != nullptr && out->get_local_group_root != nullptr &&
-           out->get_ref_count != nullptr && out->guard_ctor != nullptr &&
+           out->get_ref_count != nullptr && out->is_linked != nullptr &&
+           out->can_unload != nullptr && out->guard_ctor != nullptr &&
            out->guard_dtor != nullptr && out->somain != nullptr &&
            out->solinker != nullptr;
 }
@@ -269,6 +306,15 @@ FridaHidingResult HideFridaAgentFromLinker() {
         return FridaHidingResult::kUnsupportedLinker;
     }
 
+    // Cheap read-only path: do not parse private linker symbols for ordinary app processes.
+    FridaAgentPresence presence;
+    dl_iterate_phdr(FindFridaAgentCallback, &presence);
+    if (presence.count == 0) return FridaHidingResult::kNoAgent;
+    if (presence.count != 1 || presence.has_tls) {
+        LOGW("Frida linker cleanup skipped: multiple agents or a TLS-bearing agent was found.");
+        return FridaHidingResult::kUnsafeLinkerState;
+    }
+
     auto linker = ElfSymbolCache::GetLinker();
     LinkerSymbols symbols;
     if (!ResolveSymbols(linker, &symbols)) {
@@ -337,10 +383,31 @@ FridaHidingResult HideFridaAgentFromLinker() {
 
     // soinfo_unload decrements the local-group root. Refuse ambiguous ownership rather than
     // corrupting a still-referenced agent or an object with an unexpected constructor state.
-    if (old_size == 0 || old_size > kMaxImageSize || old_constructors_called != 1 ||
-        local_group_root != target || ref_count != 1) {
-        LOGW("Frida agent found but not modified: unexpected soinfo state (size={}, ctors={}, refs={}).",
-             old_size, old_constructors_called, ref_count);
+    ElfW(Addr) target_load_bias = 0;
+    if (!TryReadField(target, link_map_offset + offsetof(link_map, l_addr), &target_load_bias) ||
+        target_load_bias != presence.load_bias) {
+        LOGW("Frida agent soinfo load bias does not match the live program-header entry.");
+        return FridaHidingResult::kUnsafeLinkerState;
+    }
+
+    PhdrSpanQuery agent_span_query{
+        .load_bias = presence.load_bias,
+        .expected_path = presence.path,
+    };
+    dl_iterate_phdr(FindImageSpan, &agent_span_query);
+    if (!agent_span_query.found || agent_span_query.span == 0 ||
+        agent_span_query.span > kMaxImageSize) {
+        LOGW("Frida agent program-header span could not be validated.");
+        return FridaHidingResult::kUnsupportedLinker;
+    }
+
+    if (!symbols.is_linked(target) || !symbols.can_unload(target) ||
+        old_size == 0 || old_size != agent_span_query.span ||
+        old_constructors_called != 1 || local_group_root != target || ref_count != 1) {
+        LOGW("Frida agent found but not modified: unexpected soinfo state "
+             "(size={}, expected_size={}, ctors={}, linked={}, can_unload={}, refs={}).",
+             old_size, agent_span_query.span, old_constructors_called,
+             symbols.is_linked(target), symbols.can_unload(target), ref_count);
         return FridaHidingResult::kUnsafeLinkerState;
     }
 
@@ -376,8 +443,8 @@ FridaHidingResult HideFridaAgentFromLinker() {
         return FridaHidingResult::kUnsafeLinkerState;
     }
 
-    // The linker unload path updates these counters. Roll them back so its public iterator does
-    // not report a synthetic load/unload pair for the hidden agent.
+    // The inherited agent load is part of the Zygote snapshot; cancel that addition and the
+    // unload event produced by dlclose so dl_iterate_phdr reports the pre-agent generation.
     if (symbols.load_counter != nullptr && *symbols.load_counter > 0) {
         --(*symbols.load_counter);
     }

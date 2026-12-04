@@ -22,10 +22,18 @@ assert "process_vm_readv(getpid()" in source
 assert "TryReadField(current, next_offset, &next)" in source
 assert "std::atoi(sdk_text) < 23" in source
 assert "FindUniqueImageSizeOffset" in source
+assert "dl_iterate_phdr(FindFridaAgentCallback, &presence)" in source
+assert "presence.has_tls" in source
+assert "info->dlpi_tls_modid != 0" in source
+assert "target_load_bias != presence.load_bias" in source
+assert "old_size != agent_span_query.span" in source
+assert ".expected_path = presence.path" in source
 
 # Never call soinfo_unload unless ownership and reference state are unambiguous.
 assert "__dl__ZNK6soinfo20get_local_group_rootEv" in source
 assert "__dl__ZNK6soinfo13get_ref_countEv" in source
+assert "__dl__ZNK6soinfo9is_linkedEv" in source
+assert "__dl__ZNK6soinfo10can_unloadEv" in source
 assert "local_group_root != target" in source
 assert "ref_count != 1" in source
 assert "ScopedProtectedData guard" in source

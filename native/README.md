@@ -69,8 +69,10 @@ constructor flag, resolves `soinfo::to_handle`, and calls the public `dlclose` e
 enumeration while leaving its memory mapping intact; it does **not** hide `/proc/self/maps` or
 guarantee that every Frida artifact is removed.
 
-The operation is fail-closed: missing symbols, ambiguous offsets, a non-root agent, unexpected
-constructor state, or a reference count other than one causes a skip. Linker internals are not a
+The operation is fail-closed: a read-only program-header scan returns immediately when no agent
+is present; TLS-bearing or duplicate agents are skipped. Missing symbols, ambiguous offsets,
+main/agent PT_LOAD span mismatches, a non-root agent, NODELETE/non-unloadable state,
+unexpected constructor state, or a reference count other than one causes a skip. Linker internals are not a
 stable Android ABI. This implementation has static contract coverage only; real-device validation
 across Android releases and both ELF classes is still required before treating it as production
 ready. Frida agents loaded after Aevix's `postAppSpecialize` pass are not covered by this initial

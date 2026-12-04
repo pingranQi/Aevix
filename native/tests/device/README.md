@@ -53,8 +53,10 @@ does not run in the Manager or system_server.
    `kHidden`; confirm its `/proc/self/maps` mapping remains present (this feature does not rewrite
    maps).
 4. Confirm ordinary libraries, app startup, JNI loading, and repeated app launches remain intact.
-5. Test unsupported linker symbols and an agent with a shared/non-root load group; the expected
-   result is a logged skip with no metadata mutation.
+5. Test a TLS-bearing agent, unsupported linker symbols, and an agent with a shared/non-root load
+   group; the expected result is a logged skip with no metadata mutation.
+6. Confirm an agent whose recorded soinfo::size differs from its page-aligned PT_LOAD span is
+   skipped before any linker metadata is written.
 6. Repeat on 32-bit app processes where the platform provides them. Do not infer 32-bit support from
    a successful arm64-only build.
 
