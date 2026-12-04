@@ -54,3 +54,24 @@ This is the most significant module and represents the library's primary service
 ## 3. Build System
 
 The library is configured with CMake to be built as a **static library (`libnative.a`)**. All external dependencies are also linked statically for maximum portability.
+
+
+### Frida linker cleanup
+
+For an app that the daemon has confirmed is in Aevix scope, `postAppSpecialize` performs a best-effort
+cleanup before the framework entry point. The Manager process is excluded. The implementation
+resolves private Bionic linker symbols at runtime and only attempts the operation when it can
+validate the current `soinfo` layout: the `link_map::l_name` anchor, the main executable's
+`PT_LOAD` span, a unique list-next pointer, the local-group root, and a reference count of one.
+
+When the checks pass, it enters `ProtectedDataGuard`, clears the agent's linker image size and
+constructor flag, and calls the linker's own `soinfo_unload`. This removes the agent from linker
+enumeration while leaving its memory mapping intact; it does **not** hide `/proc/self/maps` or
+guarantee that every Frida artifact is removed.
+
+The operation is fail-closed: missing symbols, ambiguous offsets, a non-root agent, unexpected
+constructor state, or a reference count other than one causes a skip. Linker internals are not a
+stable Android ABI. This implementation has static contract coverage only; real-device validation
+across Android releases and both ELF classes is still required before treating it as production
+ready. Frida agents loaded after Aevix's `postAppSpecialize` pass are not covered by this initial
+implementation.
