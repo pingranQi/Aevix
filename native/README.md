@@ -65,7 +65,7 @@ validate the current `soinfo` layout: the `link_map::l_name` anchor, the main ex
 `PT_LOAD` span, a unique list-next pointer, the local-group root, and a reference count of one.
 
 When the checks pass, it enters `ProtectedDataGuard`, clears the agent's linker image size and
-constructor flag, and calls the linker's own `soinfo_unload`. This removes the agent from linker
+constructor flag, resolves `soinfo::to_handle`, and calls the public `dlclose` entry. Bionic then takes its normal linker lock and `ProtectedDataGuard` while removing the agent from linker
 enumeration while leaving its memory mapping intact; it does **not** hide `/proc/self/maps` or
 guarantee that every Frida artifact is removed.
 
