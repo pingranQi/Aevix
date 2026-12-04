@@ -679,7 +679,13 @@ inline static auto do_dlopen_hook =
     const auto callbacks =
         std::atomic_load_explicit(&g_module_loaded_callbacks, std::memory_order_acquire);
     for (const auto &entry : *callbacks) {
-        if (entry.callback != nullptr) entry.callback(name, handle);
+        if (entry.callback == nullptr) continue;
+        try {
+            entry.callback(name, handle);
+        } catch (...) {
+            LOGE("Native module callback from load_bias={:#x} threw an exception.",
+                 entry.owner_load_bias);
+        }
     }
 
     if (g_plt_rules_initialized.load(std::memory_order_acquire) &&
