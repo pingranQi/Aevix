@@ -10,6 +10,7 @@ import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -48,6 +49,9 @@ object ConfigCache {
   fun staticScopeOf(modulePackage: String): Set<String>? = staticScopes[modulePackage]
 
   private val cacheUpdateChannel = Channel<Unit>(Channel.CONFLATED)
+
+  // Preserve the instance handed to system_server before the first cache rebuild.
+  private val preloadedServices = ConcurrentHashMap<String, InjectedModuleService>()
 
   private val readyLock = ReentrantLock()
   private val readySignal = readyLock.newCondition()
@@ -398,7 +402,7 @@ object ConfigCache {
                   appId = appInfo.uid % PER_USER_RANGE
                   versionCode = pkgInfo.longVersionCode
                   applicationInfo = appInfo
-                  service = oldModule?.service ?: InjectedModuleService(pkgName)
+                  service = oldModule?.service ?: preloadedServices.remove(pkgName) ?: InjectedModuleService(pkgName)
                   code = loaded.apk
                 }
             newModules[pkgName] = module
@@ -603,7 +607,21 @@ object ConfigCache {
       Log.w(TAG, "Returning no modules for $processName/$uid because the cache is not ready")
       return emptyList()
     }
+    val scope = ProcessScope(processName, uid)
+    val modules = resolveModulesForProcess(state.scopes, processName, uid) ?: return emptyList()
+    if (modules.none { it.isApkGone() }) return modules
+    synchronized(rebuildLock) {
+      if (resolveModulesForProcess(state.scopes, processName, uid).orEmpty().any { it.isApkGone() }) {
+        Log.i(TAG, "Module APK replaced before the cache caught up; rebuilding for $processName")
+        performCacheUpdate()
+      }
+    }
     return resolveModulesForProcess(state.scopes, processName, uid) ?: emptyList()
+  }
+
+  private fun LoadedModule.isApkGone(): Boolean {
+    val path = apkPath ?: return false
+    return !FileSystem.toGlobalNamespace(path).exists()
   }
 
   fun getModuleByUid(uid: Int): LoadedModule? =
@@ -663,7 +681,7 @@ object ConfigCache {
                   // whichever user's directory answered above.
                   appId =
                       runCatching { Os.stat(statPath).st_uid % PER_USER_RANGE }.getOrDefault(-1)
-                  service = InjectedModuleService(pkgName)
+                  service = preloadedServices.computeIfAbsent(pkgName) { InjectedModuleService(it) }
                 }
 
                 runCatching {
