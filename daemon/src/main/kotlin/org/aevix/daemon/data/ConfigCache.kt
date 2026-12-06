@@ -93,7 +93,7 @@ object ConfigCache {
     applySqliteHelperWorkaround()
   }
 
-  private fun ensureCacheReady(timeoutMs: Long = READY_WAIT_MS): Boolean {
+  internal fun ensureCacheReady(timeoutMs: Long = READY_WAIT_MS): Boolean {
     if (state.isCacheReady) return true
     if (packageManager?.asBinder()?.isBinderAlive != true) return false
     warmUp()
