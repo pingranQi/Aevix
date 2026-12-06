@@ -30,11 +30,17 @@ fi
 # framework idmaps of this boot into the cache every other process shares. Bind an empty directory
 # rather than a tmpfs: a bind mount reuses the superblock of /data, so it claims none of the
 # kernel-global anonymous device minors, whose gaps are visible from any process on the device.
-# Note that this script runs inside an isolated mount namespace (via unshare).
-emptyDir="$dir/.resource-cache"
-rm -rf "$emptyDir"
-mkdir -p "$emptyDir"
-mount -o bind "$emptyDir" /data/resource-cache
+# Only mount while service.sh has confirmed a private mount namespace. In the global
+# namespace this would hide framework idmaps from every process and can prevent system_server
+# package-manager initialization on GMS builds.
+if [ "${VECTOR_SHADOW_OK:-0}" = "1" ]; then
+  emptyDir="$dir/.resource-cache"
+  rm -rf "$emptyDir"
+  mkdir -p "$emptyDir"
+  if ! mount -o bind "$emptyDir" /data/resource-cache; then
+    echo "Aevix: failed to mount private resource-cache shadow" >&2
+  fi
+fi
 
 # Wait for Zygote socket using a polling loop
 if [ ! -S "/dev/socket/zygote" ]; then
