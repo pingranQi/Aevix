@@ -2,6 +2,12 @@
 MODDIR="${0%/*}"
 cd "$MODDIR" || exit 1
 
+# KernelSU may replay service.sh after an emulated reboot. Remove stale daemon
+# instances and compiler mounts before the new daemon enters its mount namespace.
+if [ "${KSU:-false}" = true ]; then
+    sh "$MODDIR/emulated-soft-reboot.sh" || exit 1
+fi
+
 # A root manager may provide BusyBox while manual bootstrap uses toybox. Only shadow the
 # resource cache after both namespace creation and propagation isolation succeed. On failure,
 # start the daemon without the shadow rather than risking a global /data/resource-cache mount.
