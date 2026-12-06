@@ -204,6 +204,12 @@ fun SystemStatusScreen(
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
+            if (status.state == FrameworkState.Inactive) {
+                item(key = "daemon") {
+                    DaemonDownCard()
+                    Spacer(Modifier.height(4.dp))
+                }
+            }
             if (status.issues.isNotEmpty()) {
                 items(status.issues, key = { it.name }) { issue -> IssueCard(issue) }
                 item { Spacer(Modifier.height(4.dp)) }
@@ -560,6 +566,32 @@ private const val SECRET_CODE = "*#*#23849#*#*"
 private val ROUTE_ROW_HEIGHT = 48.dp
 
 @Composable
+private fun DaemonDownCard() {
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
+            Icon(
+                Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.tertiary,
+            )
+            Spacer(Modifier.padding(horizontal = 6.dp))
+            Column {
+                Text(
+                    stringResource(R.string.daemon_down_title),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    stringResource(R.string.daemon_down_summary),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun IssueCard(issue: HealthIssue) {
     val (title, summary) =
         when (issue) {
@@ -804,6 +836,8 @@ private fun buildSections(
 ): List<Pair<String, List<InfoItem>>> {
     val unknown = "—"
     fun str(id: Int) = context.getString(id)
+    val unasked =
+        if (status.state == FrameworkState.Inactive) str(R.string.info_daemon_not_running) else unknown
     return listOf(
         str(R.string.info_section_build) to
             listOf(
@@ -842,20 +876,30 @@ private fun buildSections(
             listOfNotNull(
                 InfoItem(
                     str(R.string.info_selinux),
-                    str(
-                        if (status.sepolicyLoaded) R.string.info_loaded
-                        else R.string.info_not_loaded
-                    ),
-                    health = if (status.sepolicyLoaded) Health.Good else Health.Bad,
+                    when {
+                        !status.daemonReachable -> unasked
+                        status.sepolicyLoaded -> str(R.string.info_loaded)
+                        else -> str(R.string.info_not_loaded)
+                    },
+                    health = when {
+                        !status.daemonReachable -> Health.Neutral
+                        status.sepolicyLoaded -> Health.Good
+                        else -> Health.Bad
+                    },
                     monospace = false,
                 ),
                 InfoItem(
                     str(R.string.info_system_server),
-                    str(
-                        if (status.systemServerInjected) R.string.info_injected
-                        else R.string.info_not_injected
-                    ),
-                    health = if (status.systemServerInjected) Health.Good else Health.Bad,
+                    when {
+                        !status.daemonReachable -> unasked
+                        status.systemServerInjected -> str(R.string.info_injected)
+                        else -> str(R.string.info_not_injected)
+                    },
+                    health = when {
+                        !status.daemonReachable -> Health.Neutral
+                        status.systemServerInjected -> Health.Good
+                        else -> Health.Bad
+                    },
                     monospace = false,
                 ),
                 // Omitted below Android 10, where there is no wrapper to report on: the daemon only
@@ -866,11 +910,13 @@ private fun buildSections(
                 else
                     InfoItem(
                         str(R.string.info_dex2oat),
-                        dex2oatLabel(context, status.dex2oatWrapperState),
-                        health =
-                            if (status.dex2oatWrapperState == IManagerService.DEX2OAT_OK)
-                                Health.Good
-                            else Health.Bad,
+                        if (!status.daemonReachable) unasked
+                        else dex2oatLabel(context, status.dex2oatWrapperState),
+                        health = when {
+                            !status.daemonReachable -> Health.Neutral
+                            status.dex2oatWrapperState == IManagerService.DEX2OAT_OK -> Health.Good
+                            else -> Health.Bad
+                        },
                         monospace = false,
                     ),
             ),
