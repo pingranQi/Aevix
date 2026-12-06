@@ -27,6 +27,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Properties
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -689,11 +690,60 @@ object FileSystem {
             }
 
             fun addProcOutput(name: String, vararg cmd: String) {
-              runCatching {
-                val proc = ProcessBuilder(*cmd).start()
+              val output =
+                  runCatching {
+                        File.createTempFile("aevix-proc-", ".log", basePath.toFile())
+                      }
+                      .getOrElse {
+                        Log.e(TAG, "Could not create temporary output for ${cmd.firstOrNull()}", it)
+                        return
+                      }
+              try {
+                val proc =
+                    try {
+                      ProcessBuilder(*cmd)
+                          // Consume stderr as well; a child blocked on a full stderr pipe never exits.
+                          .redirectErrorStream(true)
+                          // A file avoids a pipe reader holding up waitFor() or the ZIP writer.
+                          .redirectOutput(output)
+                          .start()
+                    } catch (t: Throwable) {
+                      Log.e(TAG, "Could not start ${cmd.firstOrNull()}", t)
+                      return
+                    }
+
+                val completed =
+                    try {
+                      proc.waitFor(30, TimeUnit.SECONDS)
+                    } catch (interrupted: InterruptedException) {
+                      Thread.currentThread().interrupt()
+                      proc.destroyForcibly()
+                      runCatching { proc.waitFor(5, TimeUnit.SECONDS) }
+                      Log.w(TAG, "${cmd.firstOrNull()} was interrupted")
+                      false
+                    }
+
+                if (!completed) {
+                  proc.destroyForcibly()
+                  val stopped = runCatching { proc.waitFor(5, TimeUnit.SECONDS) }.getOrDefault(false)
+                  Log.w(
+                      TAG,
+                      "${cmd.firstOrNull()} exceeded 30s; forcibly stopped=$stopped")
+                } else if (proc.exitValue() != 0) {
+                  Log.w(TAG, "${cmd.firstOrNull()} exited with status ${proc.exitValue()}")
+                }
+
                 os.putNextEntry(ZipEntry(name))
-                proc.inputStream.use { it.copyTo(os) }
+                output.inputStream().use { it.copyTo(os) }
+                if (!completed) {
+                  os.write("\\n[command timed out after 30 seconds; output may be incomplete]\\n".toByteArray())
+                }
                 os.closeEntry()
+              } catch (t: Throwable) {
+                Log.e(TAG, "Failed to export output of ${cmd.firstOrNull()}", t)
+                runCatching { os.closeEntry() }
+              } finally {
+                if (!output.delete()) output.deleteOnExit()
               }
             }
 
