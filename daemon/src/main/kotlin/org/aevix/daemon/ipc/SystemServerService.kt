@@ -217,6 +217,23 @@ object SystemServerService : Binder() {
     return FrameworkService
   }
 
+  /**
+   * Clears the intercepted service when the daemon observes a system_server restart.
+   * Also used by the per-binder death recipient above; identity checks prevent stale callbacks
+   * from clearing a replacement binder.
+   */
+  fun binderDied() {
+    synchronized(originServiceLock) {
+      val binder = originService
+      val recipient = originDeathRecipient
+      originService = null
+      originDeathRecipient = null
+      if (binder != null && recipient != null) {
+        runCatching { binder.unlinkToDeath(recipient, 0) }
+      }
+    }
+  }
+
   override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
     originService?.let {
       // This is unlikely to happen unless system_server restarts / crashes, since we intentionally
