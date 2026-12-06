@@ -272,8 +272,10 @@ object AevixDaemon {
                   Handler(Looper.getMainLooper()).post { sendToBridge(binder, true) }
                 }
               }
-          activeBridge.linkToDeath(deathRecipient, 0)
           synchronized(bridgeBinderLock) {
+            // Register and publish under the same lock. If the binder dies immediately after
+            // linkToDeath, its callback waits here and then observes the published identity.
+            activeBridge.linkToDeath(deathRecipient, 0)
             bridgeBinder = activeBridge // see [bridgeBinder]: the link is only as alive as this
           }
 
