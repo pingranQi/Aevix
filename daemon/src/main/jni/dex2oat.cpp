@@ -66,13 +66,13 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_aevix_daemon_env_Dex2OatServer_do
     if (!has64) PLOGE("resolve realpath for bin/dex2oat64");
 
     ScopedUtfChars r32p(env, r32);
-    if (env->ExceptionCheck()) return;
+    if (env->ExceptionCheck()) return JNI_FALSE;
     ScopedUtfChars d32p(env, d32);
-    if (env->ExceptionCheck()) return;
+    if (env->ExceptionCheck()) return JNI_FALSE;
     ScopedUtfChars r64p(env, r64);
-    if (env->ExceptionCheck()) return;
+    if (env->ExceptionCheck()) return JNI_FALSE;
     ScopedUtfChars d64p(env, d64);
-    if (env->ExceptionCheck()) return;
+    if (env->ExceptionCheck()) return JNI_FALSE;
 
     const pid_t pid = fork();
     if (pid < 0) {
