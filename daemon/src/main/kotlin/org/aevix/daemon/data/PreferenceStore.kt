@@ -215,19 +215,18 @@ object PreferenceStore {
   fun setInlineHookBackend(backend: Int) =
       updateModulePref("lspd", 0, "config", "inline_hook_backend", backend)
 
-  fun getInvalidateArtInlineHookPackages(): Set<String> =
-      synchronized(inlineHookOrderLock) {
-        val prefs = getModulePrefs("lspd", 0, "config")
-        val enabled =
-            prefs.asSequence()
-                .filter { (key, value) ->
-                  key.startsWith(INVALIDATE_ART_INLINE_HOOKS_KEY_PREFIX) && value == true
-                }
-                .map { (key, _) -> key.removePrefix(INVALIDATE_ART_INLINE_HOOKS_KEY_PREFIX) }
-                .filter { it.isNotBlank() }
-                .toSet()
-        mergeInlineHookPackageOrder(enabled, prefs[INVALIDATE_ART_INLINE_HOOKS_ORDER_KEY] as? Set<*>)
-      }
+  fun getInvalidateArtInlineHookPackages(): Set<String> {
+    val prefs = getModulePrefs("lspd", 0, "config")
+    val enabled =
+        prefs.asSequence()
+            .filter { (key, value) ->
+              key.startsWith(INVALIDATE_ART_INLINE_HOOKS_KEY_PREFIX) && value == true
+            }
+            .map { (key, _) -> key.removePrefix(INVALIDATE_ART_INLINE_HOOKS_KEY_PREFIX) }
+            .filter { it.isNotBlank() }
+            .toSet()
+    return mergeInlineHookPackageOrder(enabled, prefs[INVALIDATE_ART_INLINE_HOOKS_ORDER_KEY] as? Set<*>)
+  }
 
   fun setInvalidateArtInlineHooks(packageName: String, enabled: Boolean): Boolean =
       synchronized(inlineHookOrderLock) {
