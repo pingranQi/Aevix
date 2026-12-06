@@ -258,7 +258,7 @@ fun TroubleshootScreen(
                             )
                             Spacer(Modifier.width(4.dp))
                             OutlinedButton(onClick = { onOpenUrl(GUIDE_ISSUE_URL) }) {
-                                Text("#$GUIDE_ISSUE")
+                                Text(stringResource(R.string.report_open_tracker))
                             }
                         }
                     }
@@ -342,5 +342,4 @@ private fun exportWithRoot(): Result<String> = runCatching {
 private class RootRefused(output: String) : Exception(output)
 
 private const val NEO_ZYGISK = "https://github.com/JingMatrix/NeoZygisk"
-private const val GUIDE_ISSUE = 123
-private const val GUIDE_ISSUE_URL = "https://github.com/JingMatrix/Vector/issues/$GUIDE_ISSUE"
+private const val GUIDE_ISSUE_URL = GitHubRepository.ISSUES_URL

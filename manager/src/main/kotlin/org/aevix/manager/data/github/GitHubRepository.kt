@@ -971,7 +971,7 @@ class GitHubRepository(
             .getOrDefault(0L)
 
     companion object {
-        const val OWNER = "LxyaoX"
+        const val OWNER = "pingranQi"
         const val REPO = "$OWNER/Aevix"
         const val REPO_URL = "https://github.com/$REPO"
         const val ISSUES_URL = "$REPO_URL/issues"
