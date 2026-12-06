@@ -301,7 +301,7 @@ fun HomeScreen(
                         onClearAuthors = viewModel::clearAuthorFilter,
                         onOpenCommit = { c -> open(c.htmlUrl ?: GitHubRepository.REPO_URL) },
                         onOpenPullRequest = { pr -> open("${GitHubRepository.REPO_URL}/pull/$pr") },
-                        onOpenProfile = { c -> open(c.profileUrl ?: GitHubRepository.REPO_URL) },
+                        onOpenProfile = { _ -> open(GitHubRepository.REPO_URL) },
                     )
 
                     item { Spacer(Modifier.height(24.dp)) }
