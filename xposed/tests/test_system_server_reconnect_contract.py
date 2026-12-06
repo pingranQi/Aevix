@@ -47,6 +47,7 @@ assert "old?.binder == next.binder && old.ready" in prefs
 # The daemon exposes a narrow system_server-only rebind operation and reuses its cache-owned service.
 assert "reconnectSystemModule(String packageName, long loadedVersionCode" in aidl
 assert "SystemServerService.attachProcess(uid, pid, processName, heartBeat)" in daemon_service
+assert 'SystemProperties.get("sys.boot_completed") == "1"' in daemon_service
 assert "fun reconnectSystemModule(" in framework
 assert "ModuleDatabase.systemServerModuleRows()" in framework
 assert "mayBackfillVersion = false" in framework
