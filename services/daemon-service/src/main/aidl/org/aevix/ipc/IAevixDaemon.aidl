@@ -1,6 +1,7 @@
 package org.aevix.ipc;
 
 import org.aevix.ipc.IFrameworkService;
+import org.aevix.ipc.IModuleService;
 
 /**
  * The daemon's front door, reached from a newly specialized process through the zygisk bridge.
@@ -43,4 +44,11 @@ interface IAevixDaemon {
 
     /** Asks the daemon to bring the manager up before it is needed. */
     boolean preStartManager();
+
+    /**
+     * Rebinds an already loaded system_server module after a daemon restart. This returns the
+     * daemon-owned service for the existing in-memory module generation; it must not reload code.
+     */
+    @nullable IModuleService reconnectSystemModule(String packageName, long loadedVersionCode,
+                                                   boolean hotReloadable);
 }
