@@ -712,31 +712,42 @@ object FileSystem {
                       return
                     }
 
+                var interrupted = false
                 val completed =
                     try {
                       proc.waitFor(30, TimeUnit.SECONDS)
-                    } catch (interrupted: InterruptedException) {
-                      Thread.currentThread().interrupt()
+                    } catch (e: InterruptedException) {
+                      interrupted = true
                       proc.destroyForcibly()
-                      runCatching { proc.waitFor(5, TimeUnit.SECONDS) }
-                      Log.w(TAG, "${cmd.firstOrNull()} was interrupted")
                       false
                     }
 
                 if (!completed) {
                   proc.destroyForcibly()
-                  val stopped = runCatching { proc.waitFor(5, TimeUnit.SECONDS) }.getOrDefault(false)
+                  val stopped =
+                      try {
+                        proc.waitFor(5, TimeUnit.SECONDS)
+                      } catch (e: InterruptedException) {
+                        interrupted = true
+                        false
+                      }
                   Log.w(
                       TAG,
-                      "${cmd.firstOrNull()} exceeded 30s; forcibly stopped=$stopped")
+                      "${cmd.firstOrNull()} exceeded its deadline or was interrupted; stopped=$stopped")
+                  if (!stopped) {
+                    Log.e(TAG, "Could not confirm termination of ${cmd.firstOrNull()}; omitting output")
+                    if (interrupted) Thread.currentThread().interrupt()
+                    return
+                  }
                 } else if (proc.exitValue() != 0) {
                   Log.w(TAG, "${cmd.firstOrNull()} exited with status ${proc.exitValue()}")
                 }
 
+                if (interrupted) Thread.currentThread().interrupt()
                 os.putNextEntry(ZipEntry(name))
                 output.inputStream().use { it.copyTo(os) }
                 if (!completed) {
-                  os.write("\\n[command timed out after 30 seconds; output may be incomplete]\\n".toByteArray())
+                  os.write("\n[command timed out after 30 seconds; output may be incomplete]\n".toByteArray())
                 }
                 os.closeEntry()
               } catch (t: Throwable) {
