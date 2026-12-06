@@ -459,7 +459,10 @@ object ConfigCache {
       }
 
       ModuleDatabase.enabledScopeRows().forEach { scopeRow ->
-        val appPkg = scopeRow.appPackage
+        val appPkg =
+            if (scopeRow.appPackage == ModuleDatabase.SYSTEM_FRAMEWORK_ALIAS)
+              ModuleDatabase.SYSTEM_FRAMEWORK_PACKAGE
+            else scopeRow.appPackage
         val modPkg = scopeRow.modulePackage
         val userId = scopeRow.userId
 
