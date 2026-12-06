@@ -81,9 +81,9 @@ public final class XposedHelpers {
             private final boolean isExact;
 
             public Constructor(Class<?> clazz, Class<?>[] parameters, boolean isExact) {
-                super(31 * Objects.hash(clazz, isExact) + Arrays.hashCode(parameters));
+                super(31 * Objects.hash(clazz, isExact) + Arrays.hashCode(parameters.clone()));
                 this.clazz = clazz;
-                this.parameters = parameters;
+                this.parameters = parameters.clone();
                 this.isExact = isExact;
             }
 
@@ -139,10 +139,10 @@ public final class XposedHelpers {
             private final boolean isExact;
 
             public Method(Class<?> clazz, String name, Class<?>[] parameters, boolean isExact) {
-                super(31 * Objects.hash(clazz, name, isExact) + Arrays.hashCode(parameters));
+                super(31 * Objects.hash(clazz, name, isExact) + Arrays.hashCode(parameters.clone()));
                 this.clazz = clazz;
                 this.name = name;
-                this.parameters = parameters;
+                this.parameters = parameters.clone();
                 this.isExact = isExact;
             }
 
@@ -569,6 +569,7 @@ public final class XposedHelpers {
      * {@code null}, the type is taken from {@code parameterTypes} instead.
      */
     public static Method findMethodBestMatch(Class<?> clazz, String methodName, Class<?>[] parameterTypes, Object[] args) {
+        parameterTypes = parameterTypes.clone();
         Class<?>[] argsClasses = null;
         for (int i = 0; i < parameterTypes.length; i++) {
             if (parameterTypes[i] != null)
@@ -790,6 +791,7 @@ public final class XposedHelpers {
      * {@code null}, the type is taken from {@code parameterTypes} instead.
      */
     public static Constructor<?> findConstructorBestMatch(Class<?> clazz, Class<?>[] parameterTypes, Object[] args) {
+        parameterTypes = parameterTypes.clone();
         Class<?>[] argsClasses = null;
         for (int i = 0; i < parameterTypes.length; i++) {
             if (parameterTypes[i] != null)
