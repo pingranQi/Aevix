@@ -128,11 +128,37 @@ object AevixModuleManager {
         private val classLoader: ClassLoader,
         private val context: AevixContext,
         private val constructors: List<Constructor<*>>,
+        private val preloadNativeLibrariesInHostLoader: Boolean,
     ) {
         fun instantiate(): Pair<Generation, List<XposedModule>>? {
             // Native entrypoints must be visible before constructors or onModuleLoaded can dlopen.
             module.code.moduleLibraryNames.forEach { libraryName ->
                 NativeAPI.recordNativeEntrypoint(libraryName)
+            }
+
+            // A self-scoped module shares its APK with the app's PathClassLoader. Load its
+            // native entrypoints through that loader first; loading the same .so from this
+            // isolated module loader makes the app's later System.loadLibrary fail on ART.
+            if (preloadNativeLibrariesInHostLoader && module.code.moduleLibraryNames.isNotEmpty()) {
+                val hostLoader = XposedModule::class.java.classLoader
+                check(AevixModuleManager::class.java.classLoader === hostLoader) {
+                    "The framework and Xposed API are not defined by the same host ClassLoader"
+                }
+                module.code.moduleLibraryNames.forEach { entry ->
+                    val fileName = File(entry).name
+                    val libraryName =
+                        fileName.removePrefix("lib").removeSuffix(".so").takeIf { it.isNotBlank() }
+                    if (libraryName == null) {
+                        Log.w(TAG, "Ignoring invalid native entrypoint name: $entry")
+                    } else {
+                        runCatching { System.loadLibrary(libraryName) }
+                            .onFailure {
+                                // Keep Java module loading alive. The app may load an optional
+                                // library later through its own PathClassLoader.
+                                Log.w(TAG, "Cannot preload self-scoped native library $entry", it)
+                            }
+                    }
+                }
             }
 
             val entries = mutableListOf<XposedModule>()
@@ -166,6 +192,22 @@ object AevixModuleManager {
         }
     }
 
+
+    /**
+     * Whether this module is executing in one of its own application processes.
+     *
+     * The UID check prevents a package sharing a process name from being mistaken for the module;
+     * the process-name checks cover the default process and Android's usual ":remote" processes.
+     */
+    private fun isModuleOwnProcess(module: LoadedModule, processName: String): Boolean {
+        val appInfo = module.applicationInfo ?: return false
+        if (appInfo.uid != Process.myUid()) return false
+        val processBases = setOf(module.packageName, appInfo.processName).filter { it.isNotBlank() }
+        return processBases.any { base ->
+            processName == base || processName.startsWith("$base:")
+        }
+    }
+
     /** Resolves entry classes and constructors without executing module code. */
     private fun stageGeneration(
         module: LoadedModule,
@@ -175,17 +217,19 @@ object AevixModuleManager {
         try {
             Log.d(TAG, "Staging package ${module.packageName}")
 
+            val selfScoped = isModuleOwnProcess(module, processName)
             val librarySearchPath = buildString {
                 if (isSystemServer) {
                     module.code.nativeLibraryDir?.let {
                         append(it).append(File.pathSeparator)
                     }
-                }
-                val abis =
-                    if (Process.is64Bit()) Build.SUPPORTED_64_BIT_ABIS
-                    else Build.SUPPORTED_32_BIT_ABIS
-                for (abi in abis) {
-                    append(module.apkPath).append("!/lib/").append(abi).append(File.pathSeparator)
+                } else if (!selfScoped) {
+                    val abis =
+                        if (Process.is64Bit()) Build.SUPPORTED_64_BIT_ABIS
+                        else Build.SUPPORTED_32_BIT_ABIS
+                    for (abi in abis) {
+                        append(module.apkPath).append("!/lib/").append(abi).append(File.pathSeparator)
+                    }
                 }
             }
 
@@ -244,6 +288,7 @@ object AevixModuleManager {
                 moduleClassLoader,
                 context,
                 constructors,
+                preloadNativeLibrariesInHostLoader = selfScoped && !isSystemServer,
             )
         } catch (t: Throwable) {
             Log.e(TAG, "Fatal error staging module ${module.packageName}", t)
