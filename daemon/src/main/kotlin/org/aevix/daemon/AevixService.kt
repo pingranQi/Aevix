@@ -85,10 +85,8 @@ object AevixService : IAevixDaemon.Stub() {
       processName: String,
       heartBeat: IBinder
   ): IFrameworkService? {
-    // This call is forwarded by the system-server bridge after it captured the original
-    // app's kernel UID/PID. The Binder caller here is system_server, so only its UID can be
-    // authenticated at this hop; comparing Binder.getCallingPid() with the forwarded app PID
-    // would reject every legitimate app process.
+    // App-process identities are forwarded by system_server, so their PID differs from this
+    // Binder caller. The system_server branch below instead requires an exact UID/PID match.
     if (Binder.getCallingUid() != Process.SYSTEM_UID) {
       Log.w(TAG, "Unauthorized attachProcess call")
       return null
