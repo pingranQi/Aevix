@@ -75,6 +75,7 @@ import org.aevix.manager.data.model.XposedApi
 import org.aevix.manager.data.log.CrashReport
 import org.aevix.manager.data.model.buildStamp
 import org.aevix.manager.data.repository.ManagerInstallStep
+import org.aevix.manager.ui.components.FrameworkState
 import org.aevix.ui.SnackbarTone
 import org.aevix.ui.SharedSnackbarHost
 import org.aevix.ui.copyToClipboard
