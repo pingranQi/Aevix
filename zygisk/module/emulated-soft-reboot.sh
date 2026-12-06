@@ -17,7 +17,7 @@ fail() {
 init_ns=$(readlink /proc/1/ns/mnt) || fail "cannot read init mount namespace"
 self_ns=$(readlink /proc/self/ns/mnt) || fail "cannot read caller mount namespace"
 [ "$init_ns" = "$self_ns" ] || fail "caller is outside init mount namespace"
-init_cache_dev=$(stat -Lc '%d' /proc/1/root/data/resource-cache) || fail "cannot inspect resource cache"
+init_cache_identity=$(stat -Lc '%d:%i' /proc/1/root/data/resource-cache) || fail "cannot inspect resource cache"
 
 daemon_identity() (
     # argv[0] and comm are deliberately NOT identities: either can be random.
@@ -32,9 +32,11 @@ daemon_identity() (
     case "$executable" in */app_process|*/app_process32|*/app_process64) ;; *) return 1 ;; esac
     namespace=$(readlink "/proc/$pid/ns/mnt") || return 1
     [ "$namespace" != "$init_ns" ] || return 1
-    cache_dev=$(stat -Lc '%d' "/proc/$pid/root/data/resource-cache") || return 1
-    [ "$cache_dev" != "$init_cache_dev" ] || return 1
-    awk '$5 == "/data/resource-cache" && / - tmpfs / { found = 1 }
+    # Aevix uses a bind mount of its private module directory, not Vector's tmpfs.
+    # Compare device+inode and the mount root; device-only checks miss bind mounts on /data.
+    cache_identity=$(stat -Lc '%d:%i' "/proc/$pid/root/data/resource-cache") || return 1
+    [ "$cache_identity" != "$init_cache_identity" ] || return 1
+    awk -v root="$MODDIR/.resource-cache"         '$5 == "/data/resource-cache" && $4 == root { found = 1 }
          END { exit !found }' "/proc/$pid/mountinfo"
 )
 
