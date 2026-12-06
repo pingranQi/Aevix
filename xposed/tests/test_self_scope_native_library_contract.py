@@ -12,7 +12,7 @@ instantiate = source[instantiate_start:instantiate_end]
 
 # Self-scope is identified against the actual process UID and the module's declared app processes.
 assert "private fun isModuleOwnProcess(module: LoadedModule, processName: String): Boolean" in source
-assert "appInfo.uid != Process.myUid()" in source
+assert "module.appId != Process.myUid() % UID_PER_USER_RANGE" in source
 assert "processName == base || processName.startsWith(\"$base:\")" in source
 
 # The module APK must not become the isolated loader's native-library search path in its own app.
