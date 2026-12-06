@@ -56,7 +56,7 @@ bool UnmountIfMounted(const char *target) {
 }
 }  // namespace
 
-extern "C" JNIEXPORT void JNICALL Java_org_aevix_daemon_env_Dex2OatServer_doMountNative(
+extern "C" JNIEXPORT jboolean JNICALL Java_org_aevix_daemon_env_Dex2OatServer_doMountNative(
     JNIEnv *env, jobject, jboolean enabled, jstring r32, jstring d32, jstring r64, jstring d64) {
     char dex2oat32[PATH_MAX] = {};
     char dex2oat64[PATH_MAX] = {};
@@ -77,7 +77,7 @@ extern "C" JNIEXPORT void JNICALL Java_org_aevix_daemon_env_Dex2OatServer_doMoun
     const pid_t pid = fork();
     if (pid < 0) {
         PLOGE("fork dex2oat mount helper");
-        return;
+        return JNI_FALSE;
     }
     if (pid > 0) {
         int status = 0;
@@ -87,10 +87,13 @@ extern "C" JNIEXPORT void JNICALL Java_org_aevix_daemon_env_Dex2OatServer_doMoun
         } while (waited < 0 && errno == EINTR);
         if (waited < 0) {
             PLOGE("waitpid dex2oat mount helper");
-        } else if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-            LOGE("dex2oat mount helper exited with status %d", status);
+            return JNI_FALSE;
         }
-        return;
+        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+            LOGE("dex2oat mount helper exited with status %d", status);
+            return JNI_FALSE;
+        }
+        return JNI_TRUE;
     }
 
     UniqueFd ns(open("/proc/1/ns/mnt", O_RDONLY | O_CLOEXEC));
@@ -135,8 +138,10 @@ extern "C" JNIEXPORT void JNICALL Java_org_aevix_daemon_env_Dex2OatServer_doMoun
         execlp("resetprop", "resetprop", "--delete", "dalvik.vm.dex2oat-flags", nullptr);
     }
 
+    // Mount state is already applied. A missing/failed resetprop must be logged but must not
+    // report the mount operation itself as failed to the Kotlin state machine.
     PLOGE("exec resetprop");
-    _exit(127);
+    _exit(0);
 }
 
 static int setsockcreatecon_raw(const char *context) {
