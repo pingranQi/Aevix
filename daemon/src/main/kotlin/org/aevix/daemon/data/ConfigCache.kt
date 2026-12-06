@@ -16,6 +16,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import org.aevix.ipc.IManagerService
 import org.aevix.ipc.LoadedModule
+import org.aevix.ipc.IModuleService
 import org.aevix.daemon.BuildConfig
 import org.aevix.daemon.AevixDaemon
 import org.aevix.daemon.ipc.FrameworkService
@@ -629,6 +630,16 @@ object ConfigCache {
 
   fun getModuleByUid(uid: Int): LoadedModule? =
       state.modules.values.firstOrNull { it.appId == uid % PER_USER_RANGE }
+
+  /**
+   * The service endpoint is package-scoped and does not depend on parsing the current APK.
+   * system_server may still be running a previously loaded generation while the cache is rebuilt,
+   * so reuse the cache-owned service when present and otherwise create its lightweight Binder
+   * endpoint without loading code or staging native libraries again.
+   */
+  fun getModuleService(packageName: String): IModuleService =
+      state.modules[packageName]?.service
+          ?: preloadedServices.computeIfAbsent(packageName) { InjectedModuleService(it) }
 
   /**
    * A module's device-protected data directory, found by looking rather than by assuming user 0.
