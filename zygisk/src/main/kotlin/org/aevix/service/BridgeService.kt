@@ -5,6 +5,7 @@ import android.os.Binder
 import android.os.IBinder
 import android.os.IBinder.DeathRecipient
 import android.os.Parcel
+import android.os.Process
 import hidden.HiddenApiBridge.Binder_allowBlocking
 import hidden.HiddenApiBridge.Context_getActivityToken
 import java.util.concurrent.ArrayBlockingQueue
@@ -14,6 +15,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import org.aevix.ipc.IAevixDaemon
+import org.aevix.impl.core.AevixServiceClient
 import org.aevix.util.Log
 
 /**
@@ -34,9 +36,28 @@ object BridgeService {
         GET_BINDER, // Process requesting its specific application service
     }
 
-    @Volatile private var serviceBinder: IBinder? = null
+    private class Connection(val binder: IBinder) : DeathRecipient {
+        val service: IAevixDaemon = IAevixDaemon.Stub.asInterface(binder)
 
-    @Volatile private var service: IAevixDaemon? = null
+        override fun binderDied() {
+            synchronized(BridgeService) {
+                if (connection === this) connection = null
+            }
+            unlink()
+            Log.e(TAG, "Aevix daemon service died.")
+        }
+
+        fun unlink() {
+            runCatching { binder.unlinkToDeath(this, 0) }
+        }
+    }
+
+    @Volatile private var connection: Connection? = null
+    private val connectedService: IAevixDaemon?
+        get() = connection?.service
+
+    // Kept strongly reachable for the entire system_server process lifetime.
+    private val systemServerLifeToken = Binder()
 
     /**
      * Runs the hand-off to the daemon off the transaction's own thread.
@@ -61,80 +82,56 @@ object BridgeService {
     /** How long `system_server` will hold a binder thread waiting for the daemon's answer. */
     private const val ATTACH_TIMEOUT_MS = 2000L
 
-    /** Serializes replacement and death handling for the active daemon connection. */
-    private val serviceLock = Any()
-    private var serviceRecipient: DeathRecipient? = null
-
-    /** Returns the active Aevix daemin service interface. */
-    @JvmStatic fun getService(): IAevixDaemon? = service
+    /** Returns the active Aevix daemon service interface. */
+    @JvmStatic fun getService(): IAevixDaemon? = connectedService
 
     /**
-     * Initializes the client-side connection to the Aevix daemin service.
-     *
-     * @param binder The raw binder for [IAevixDaemon].
+     * Reattach the already-running system_server to a replacement daemon. This transaction came
+     * from root; clear its identity so every nested daemon call is authenticated as system_server.
      */
-    private fun receiveFromBridge(binder: IBinder?) {
+    @Synchronized
+    private fun receiveFromBridge(binder: IBinder?): Boolean {
         if (binder == null) {
             Log.e(TAG, "Received null binder from bridge.")
-            return
+            return false
         }
 
-        // Allow blocking calls since we are often in a synchronous fork path.
-        val blockingBinder = Binder_allowBlocking(binder)
-        val newService = IAevixDaemon.Stub.asInterface(blockingBinder)
         val token = Binder.clearCallingIdentity()
+        val next = Connection(Binder_allowBlocking(binder))
         try {
-            synchronized(serviceLock) {
-                if (serviceBinder === blockingBinder) return
-                serviceRecipient?.let { previous ->
-                    serviceBinder?.let { old -> runCatching { old.unlinkToDeath(previous, 0) } }
-                }
-                serviceBinder = null
-                service = null
-                serviceRecipient = null
+            if (connection?.binder === next.binder && binder.isBinderAlive) return true
+            next.binder.linkToDeath(next, 0)
 
-                // Bind the callback to this exact binder. A delayed death notification from an
-                // older daemon must never clear a replacement connection.
-                val recipient = DeathRecipient {
-                    synchronized(serviceLock) {
-                        if (serviceBinder === blockingBinder) {
-                            serviceBinder = null
-                            service = null
-                            serviceRecipient = null
-                        }
-                    }
-                    Log.e(TAG, "Aevix daemon service died.")
-                }
-                try {
-                    blockingBinder.linkToDeath(recipient, 0)
-                    if (!blockingBinder.isBinderAlive) {
-                        runCatching { blockingBinder.unlinkToDeath(recipient, 0) }
-                        return
-                    }
-                    serviceRecipient = recipient
-                    serviceBinder = blockingBinder
-                    service = newService
-                } catch (e: Throwable) {
-                    runCatching { blockingBinder.unlinkToDeath(recipient, 0) }
-                    Log.e(TAG, "Failed to link to service death", e)
-                    return
-                }
-            }
+            val framework = next.service.attachProcess(
+                Process.myUid(),
+                Process.myPid(),
+                "system",
+                systemServerLifeToken,
+            ) ?: return false
+
+            if (!AevixServiceClient.reconnectSystemServer(framework, next.service)) return false
+
+            val activityThread = ActivityThread.currentActivityThread()
+                ?: throw IllegalStateException("system_server ActivityThread is unavailable")
+            val appThread = activityThread.applicationThread as android.app.IApplicationThread
+            next.service.dispatchSystemServerContext(
+                appThread.asBinder(),
+                Context_getActivityToken(activityThread.systemContext),
+            )
+            check(binder.isBinderAlive) { "Aevix daemon died during system_server reattachment" }
+
+            val previous = connection
+            connection = next
+            previous?.unlink()
+            Log.i(TAG, "Aevix daemon binder linked; system_server registration restored.")
+            return true
+        } catch (failure: Throwable) {
+            Log.e(TAG, "Cannot reattach system_server to Aevix daemon", failure)
+            return false
         } finally {
+            if (connection !== next) next.unlink()
             Binder.restoreCallingIdentity(token)
         }
-
-        // Provide the system context to the service so it can manage system-wide states.
-        runCatching {
-                val activityThread = ActivityThread.currentActivityThread()
-                val at = activityThread.applicationThread as android.app.IApplicationThread
-                val atBinder = at.asBinder()
-                val systemCtx = activityThread.systemContext
-                newService?.dispatchSystemServerContext(atBinder, Context_getActivityToken(systemCtx))
-            }
-            .onFailure { Log.e(TAG, "Failed to dispatch system context", it) }
-
-        Log.i(TAG, "Aevix daemon binder linked.")
     }
 
     /** Handles manual parcel transactions. Called via reflection/JNI from the native hook. */
@@ -150,9 +147,9 @@ object BridgeService {
                 Action.SEND_BINDER -> {
                     // Only allow root (UID 0) to push the initial service binder
                     if (Binder.getCallingUid() == 0) {
-                        receiveFromBridge(data.readStrongBinder())
+                        val attached = receiveFromBridge(data.readStrongBinder())
                         reply?.writeNoException()
-                        true
+                        attached
                     } else false
                 }
 
@@ -164,7 +161,7 @@ object BridgeService {
                     // of its own to be told about.
                     val callerUid = Binder.getCallingUid()
                     val callerPid = Binder.getCallingPid()
-                    val daemon = service
+                    val daemon = connectedService
 
                     val appBinder: IBinder? =
                         if (daemon == null || heartBeat == null) null
