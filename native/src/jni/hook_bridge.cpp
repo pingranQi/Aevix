@@ -29,6 +29,10 @@ namespace {
  * It also manages a thread-safe "backup" object,
  * which is a handle to the original, un-hooked method.
  */
+// Bound per-method fan-out so a faulty module cannot grow the callback chain without limit.
+// The cap is shared by legacy and modern APIs for one Executable.
+constexpr size_t kMaxCallbacksPerMethod = 256;
+
 struct HookItem {
     struct CallbackEntry {
         jint priority;
@@ -380,6 +384,13 @@ AEVIX_DEF_NATIVE_METHOD(jboolean, HookBridge, hookMethod, jboolean useModernApi,
     // Use an RAII monitor to lock the backup object,
     // ensuring thread-safe modification of the callback lists.
     lsplant::JNIMonitor monitor(env, backup);
+
+    // Enforce the cap while holding the same monitor used by unhook/replace/snapshot.
+    // Count both APIs: they share one ART trampoline and one per-method execution chain.
+    if (hook_item->modern_callbacks.size() + hook_item->legacy_callbacks.size() >=
+        kMaxCallbacksPerMethod) {
+        return JNI_FALSE;
+    }
 
     // Store a global reference to the callback object itself.
     jobject global_callback = env->NewGlobalRef(callback);
