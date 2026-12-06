@@ -522,7 +522,9 @@ object AevixService : IAevixDaemon.Stub() {
               // actually happened was that the user turned it down.
               val granted =
                   scopePackageNames.filter {
-                    it == "system" || packageManager?.getPackageInfoCompat(it, 0, userId) != null
+                    it == ModuleDatabase.SYSTEM_FRAMEWORK_PACKAGE ||
+                        it == ModuleDatabase.SYSTEM_FRAMEWORK_ALIAS ||
+                        packageManager?.getPackageInfoCompat(it, 0, userId) != null
                   }
               if (granted.isEmpty()) {
                 // Logged, because until now this said nothing anywhere: the module was told
@@ -543,17 +545,19 @@ object AevixService : IAevixDaemon.Stub() {
               val scopes = ModuleDatabase.getModuleScope(packageName) ?: mutableListOf()
               var added = false
               granted.forEach { scopePackageName ->
-                // Compared against where the row will land, not against the user who asked: the
-                // framework is stored under user 0 whoever requested it, so for "system" this test
-                // never matched and every approval appended a duplicate and rewrote the whole
-                // table.
-                val storedUserId = if (scopePackageName == "system") 0 else userId
+                // Normalize the libxposed framework spelling before duplicate detection and persistence.
+                val storedName =
+                    if (scopePackageName == ModuleDatabase.SYSTEM_FRAMEWORK_ALIAS)
+                      ModuleDatabase.SYSTEM_FRAMEWORK_PACKAGE
+                    else scopePackageName
+                val storedUserId =
+                    if (storedName == ModuleDatabase.SYSTEM_FRAMEWORK_PACKAGE) 0 else userId
                 val present =
-                    scopes.any { it.packageName == scopePackageName && it.userId == storedUserId }
+                    scopes.any { it.packageName == storedName && it.userId == storedUserId }
                 if (!present) {
                   scopes.add(
                       ScopeEntry().apply {
-                        this.packageName = scopePackageName
+                        this.packageName = storedName
                         this.userId = storedUserId
                       })
                   added = true
