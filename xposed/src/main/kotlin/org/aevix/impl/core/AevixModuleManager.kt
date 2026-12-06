@@ -31,6 +31,7 @@ import org.aevix.nativebridge.NativeAPI
 object AevixModuleManager {
 
     private const val TAG = "AevixModuleManager"
+    private const val UID_PER_USER_RANGE = 100_000
 
     // Entries are weak on purpose: activeModules owns the only strong reference, and detach()
     // removes it. A reload holds a local strong list for the cycle instead.
@@ -201,7 +202,7 @@ object AevixModuleManager {
      */
     private fun isModuleOwnProcess(module: LoadedModule, processName: String): Boolean {
         val appInfo = module.applicationInfo ?: return false
-        if (appInfo.uid != Process.myUid()) return false
+        if (module.appId != Process.myUid() % UID_PER_USER_RANGE) return false
         val processBases = setOf(module.packageName, appInfo.processName).filter { it.isNotBlank() }
         return processBases.any { base ->
             processName == base || processName.startsWith("$base:")
