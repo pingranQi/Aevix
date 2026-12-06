@@ -575,7 +575,7 @@ private fun DaemonDownCard() {
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.tertiary,
             )
-            Spacer(Modifier.padding(horizontal = 6.dp))
+            Spacer(Modifier.size(6.dp))
             Column {
                 Text(
                     stringResource(R.string.daemon_down_title),
