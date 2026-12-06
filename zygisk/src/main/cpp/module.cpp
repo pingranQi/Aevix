@@ -458,19 +458,16 @@ void AevixModule::postServerSpecialize(const zygisk::ServerSpecializeArgs *args)
     // The real `serial` service is registered by then, and a lookup returning it would be
     // indistinguishable from a successful rendezvous.
     std::string bridgeServiceName = is_late_inject ? "serial_aevix" : "serial";
-    auto system_binder = ipc_bridge.RequestSystemServerBinder(env_, bridgeServiceName);
-    if (!system_binder) {
-        LOGE("Failed to get system server IPC binder. Aborting injection.");
+    // RequestSystemServerBinder returns only after the system-server handshake has produced
+    // the authenticated framework service binder.
+    auto framework_binder = ipc_bridge.RequestSystemServerBinder(env_, bridgeServiceName);
+    if (!framework_binder) {
+        LOGE("Failed to complete system server IPC handshake. Aborting injection.");
         SetAllowUnload(true);  // Allow unload on failure.
         return;
     }
 
-    auto manager_binder =
-        ipc_bridge.RequestManagerBinderFromSystemServer(env_, system_binder.get());
-
-    // Use either the direct manager binder if available,
-    // otherwise proxy through the system binder.
-    jobject effective_binder = manager_binder ? manager_binder.get() : system_binder.get();
+    jobject effective_binder = framework_binder.get();
 
     auto [dex_fd, dex_size, obfs_map] = ipc_bridge.FetchFrameworkDex(env_, effective_binder);
     if (dex_fd < 0) {
@@ -482,7 +479,7 @@ void AevixModule::postServerSpecialize(const zygisk::ServerSpecializeArgs *args)
     // See postAppSpecialize: the map travels with the DEX when the daemon has it to give.
     if (obfs_map.empty()) obfs_map = ipc_bridge.FetchObfuscationMap(env_, effective_binder);
     ConfigBridge::GetInstance()->obfuscation_map(std::move(obfs_map));
-    SetInlineHookBackend(ipc_bridge.FetchInlineHookBackend(env_, system_binder.get()));
+    SetInlineHookBackend(ipc_bridge.FetchInlineHookBackend(env_, effective_binder));
 
     {
         PreloadedDex dex(dex_fd, dex_size);
@@ -502,7 +499,7 @@ void AevixModule::postServerSpecialize(const zygisk::ServerSpecializeArgs *args)
     auto system_name = lsplant::ScopedLocalRef(env_, env_->NewStringUTF("system"));
     bool entered = this->FindAndCall(
         env_, "forkCommon", "(ZZLjava/lang/String;Ljava/lang/String;Landroid/os/IBinder;)V",
-        JNI_TRUE, is_late_inject, system_name.get(), nullptr, manager_binder.get(),
+        JNI_TRUE, is_late_inject, system_name.get(), nullptr, effective_binder,
         is_manager_app_);
 
     if (entered) {

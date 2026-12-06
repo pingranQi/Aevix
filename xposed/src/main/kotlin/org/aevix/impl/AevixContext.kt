@@ -71,12 +71,30 @@ private val artMethodField: Field? by lazy {
 class AevixContext(
     private val packageName: String,
     private val applicationInfo: ApplicationInfo,
-    private val service: IModuleService,
+    @Volatile private var service: IModuleService,
     // What ExceptionMode.DEFAULT resolves to for this module, from module.prop.
     private val defaultExceptionMode: ExceptionMode = ExceptionMode.PROTECTIVE,
 ) : XposedInterface {
 
-    private val remotePrefs = ConcurrentHashMap<String, SharedPreferences>()
+    private val remotePrefs = ConcurrentHashMap<String, AevixRemotePreferences>()
+    private val serviceLock = Any()
+
+    /** Replace the daemon-owned service without replacing the module context or running entry code. */
+    internal fun reconnectService(replacement: IModuleService): Boolean {
+        val preferences = synchronized(serviceLock) {
+            service = replacement
+            remotePrefs.values.toList()
+        }
+        var restored = true
+        preferences.forEach { prefs ->
+            runCatching { prefs.reconnect(replacement) }
+                .onFailure {
+                    restored = false
+                    Log.e(TAG, "Cannot reconnect remote preferences for $packageName", it)
+                }
+        }
+        return restored
+    }
     @Volatile private var frozen = false
 
     fun freeze() {
@@ -133,14 +151,14 @@ class AevixContext(
             .onFailure {
                 // Falling back keeps the hook working, at the cost of handing the hooker the type
                 // ART produced instead of the one the interface promises.
-                Log.w(TAG, "Cannot present <clinit> of ${'$'}{clinit.declaringClass.name} as a Method", it)
+                Log.w(TAG, "Cannot present <clinit> of ${clinit.declaringClass.name} as a Method", it)
             }
             .getOrDefault(clinit)
     }
 
     /**
-     * Resolving <clinit> through JNI runs the class's static initializer, which is the event a hook
-     * on it exists to observe, so locate it from the method layout instead. Reflection over
+     * Resolving <clinit> through JNI runs the class's static initializer, which is the event a
+     * hook on it exists to observe, so locate it from the method layout instead. Reflection over
      * declared members does not initialize the class, and ArtMethod addresses are read from the
      * reflected objects rather than through jmethodIDs, which a debuggable process hands out as
      * indices.
@@ -175,7 +193,9 @@ class AevixContext(
     override fun getModuleApplicationInfo(): ApplicationInfo = applicationInfo
 
     override fun getRemotePreferences(name: String): SharedPreferences {
-        return remotePrefs.getOrPut(name) { AevixRemotePreferences(service, name) }
+        return synchronized(serviceLock) {
+            remotePrefs.getOrPut(name) { AevixRemotePreferences(service, name) }
+        }
     }
 
     override fun listRemoteFiles(): Array<String> {
@@ -192,22 +212,18 @@ class AevixContext(
     }
 
     /**
-     * A module's own logging, which is the only channel it has for saying what went wrong.
-     *
-     * The trace comes from [Log.getStackTraceString], our own, not `android.util.Log`'s — that one
-     * discards the trace outright for any [java.net.UnknownHostException] cause chain, so a module
-     * reporting a failed request got its message and a blank line after it, with nothing to say
-     * whose code the request was made from.
+     * Route module messages through the stable framework tag so the native log collector includes
+     * them in the module log regardless of the custom tag supplied by the module.
      */
     override fun log(priority: Int, tag: String?, msg: String, tr: Throwable?) {
-        val finalTag = tag ?: "AevixContext"
-        val prefix = if (packageName.isNotEmpty()) "$packageName: " else ""
+        val source = listOfNotNull(packageName.ifEmpty { null }, tag).joinToString("/")
         val fullMsg = buildString {
-            append(prefix).append(msg)
+            if (source.isNotEmpty()) append(source).append(": ")
+            append(msg)
             if (tr != null) {
                 append("\n").append(Log.getStackTraceString(tr))
             }
         }
-        Log.println(priority, finalTag, fullMsg)
+        Log.println(priority, TAG, fullMsg)
     }
 }

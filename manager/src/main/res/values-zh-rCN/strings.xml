@@ -19,6 +19,8 @@
     <string name="status_mismatched">版本不匹配</string>
     <string name="status_checking">正在检查…</string>
     <string name="status_open_details">查看系统状态</string>
+    <string name="daemon_down_title">Aevix 守护进程未运行</string>
+    <string name="daemon_down_summary">当前无法查询框架状态。请检查 Root 管理器中的 Aevix 模块是否已安装并启用。如果 KernelSU 等 Root 方案在开机后才加载内核模块，post-fs-data 阶段可能已经错过；请尝试软重启，或重新执行 Root 管理器的 post-fs-data 阶段。</string>
 
     <string name="issue_sepolicy_title">SELinux 策略未加载</string>
     <string name="issue_sepolicy_summary">部分功能将无法工作。这通常意味着 Root 方案没有应用 Aevix 的策略规则。</string>
@@ -43,6 +45,7 @@
     <string name="info_not_loaded">未加载</string>
     <string name="info_injected">已注入</string>
     <string name="info_not_injected">未注入</string>
+    <string name="info_daemon_not_running">—（守护进程未运行）</string>
     <string name="status_notification">状态通知</string>
     <string name="status_notification_summary">一条常驻通知，用于显示 Aevix 正在运行。</string>
     <string name="home_quarter_title">近期动态</string>

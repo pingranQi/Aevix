@@ -354,7 +354,7 @@ object ManagerService : IManagerService.Stub() {
   override fun getInlineHookBackend() = PreferenceStore.getInlineHookBackend()
 
   override fun getInvalidateArtInlineHookPackages(): MutableList<String> =
-      PreferenceStore.getInvalidateArtInlineHookPackages().sorted().toMutableList()
+      PreferenceStore.getInvalidateArtInlineHookPackages().toMutableList()
 
   override fun setInvalidateArtInlineHooks(packageName: String, enabled: Boolean): Boolean =
       PreferenceStore.setInvalidateArtInlineHooks(packageName, enabled)

@@ -33,6 +33,8 @@
     <string name="status_mismatched">Version mismatch</string>
     <string name="status_checking">Checking…</string>
     <string name="status_open_details">Open system status</string>
+    <string name="daemon_down_title">Aevix daemon is not running</string>
+    <string name="daemon_down_summary">The framework status checks could not be queried. Check that the Aevix module is installed and enabled in your root manager. If KernelSU or another root implementation loads its kernel module after boot, post-fs-data may have been skipped; try a soft reboot or replay the post-fs-data stage in your root manager.</string>
 
     <!-- Degraded causes, in the priority order the daemon reports them -->
     <string name="issue_sepolicy_title">SELinux policy not loaded</string>
@@ -88,6 +90,7 @@
     <string name="info_not_loaded">Not loaded</string>
     <string name="info_injected">Injected</string>
     <string name="info_not_injected">Not injected</string>
+    <string name="info_daemon_not_running">— (daemon not running)</string>
     <string name="status_notification">Status notification</string>
     <string name="status_notification_summary">A persistent notification showing that Aevix is running.</string>
     <string name="force_launcher_icons">Stop apps hiding their launcher icons</string>

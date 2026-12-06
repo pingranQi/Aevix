@@ -448,4 +448,7 @@
     <string name="inline_hook_backend_summary">Which engine installs native inline hooks. New processes use the chosen engine; a reboot applies it to everything already running.</string>
     <string name="inline_hook_backend_dobby">Dobby</string>
     <string name="inline_hook_backend_shadowhook">ShadowHook</string>
+    <string name="daemon_down_title">Демон Aevix не запущен</string>
+    <string name="daemon_down_summary">Не удалось получить состояние фреймворка. Убедитесь, что модуль Aevix установлен и включён в менеджере root-доступа. Если KernelSU или другая реализация root загружает модуль ядра уже после загрузки системы, этап post-fs-data мог быть пропущен. Попробуйте выполнить мягкую перезагрузку или повторно запустить этап post-fs-data в менеджере root-доступа.</string>
+    <string name="info_daemon_not_running">— (демон не запущен)</string>
 </resources>

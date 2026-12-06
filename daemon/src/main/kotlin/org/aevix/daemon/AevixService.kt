@@ -10,6 +10,8 @@ import android.os.Binder
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.Process
+import android.os.SystemProperties
 import android.telephony.TelephonyManager
 import android.util.Log
 import hidden.HiddenApiBridge
@@ -18,6 +20,7 @@ import kotlinx.coroutines.launch
 import org.aevix.ipc.ScopeEntry
 import org.aevix.ipc.IAevixDaemon
 import org.aevix.ipc.IFrameworkService
+import org.aevix.ipc.IModuleService
 import org.aevix.daemon.data.ConfigCache
 import org.aevix.daemon.data.ModuleDatabase
 import org.aevix.daemon.data.PreferenceStore
@@ -25,6 +28,7 @@ import org.aevix.daemon.data.ProcessScope
 import org.aevix.daemon.ipc.FrameworkService
 import org.aevix.daemon.ipc.ManagerService
 import org.aevix.daemon.ipc.ModuleAppService
+import org.aevix.daemon.ipc.SystemServerService
 import org.aevix.daemon.system.*
 
 private const val TAG = "AevixService"
@@ -32,6 +36,7 @@ private const val TAG = "AevixService"
 object AevixService : IAevixDaemon.Stub() {
 
   private var bootCompleted = false
+  private var contextOwner: IBinder? = null
 
   /**
    * What the dialer broadcasts when a secret code is entered, which changed name in Q.
@@ -49,24 +54,26 @@ object AevixService : IAevixDaemon.Stub() {
   /** Dial *#*#23849#*#* ("AEVIX" on the keypad) to open the manager. */
   private const val SECRET_CODE = "23849"
 
+  @Synchronized
   override fun dispatchSystemServerContext(
       appThread: IBinder?,
       activityToken: IBinder?,
   ) {
-    appThread?.let { SystemContext.appThread = IApplicationThread.Stub.asInterface(it) }
+    if (Binder.getCallingUid() != Process.SYSTEM_UID || appThread == null) return
+    if (contextOwner == appThread) return
+    SystemContext.appThread = IApplicationThread.Stub.asInterface(appThread)
     SystemContext.token = activityToken
+    contextOwner = appThread
 
     // Receiver registration performs synchronous Binder calls back into system_server.
     // Dispatching it on the daemon scope avoids re-entering the Binder thread that delivered
     // this context transaction.
     AevixDaemon.scope.launch {
-      // Complete registration before replaying boot. Both operations run off the Binder callback
-      // thread, and the ordering prevents boot handling from racing receiver installation.
       runCatching { registerReceivers() }
           .onFailure { Log.e(TAG, "Failed to register OS receivers", it) }
 
-      if (AevixDaemon.startedAfterSystemServer) {
-        Log.i(TAG, "Started after system_server. Forcing boot completed event.")
+      if (AevixDaemon.startedAfterSystemServer || SystemProperties.get("sys.boot_completed") == "1") {
+        Log.i(TAG, "Connected to an already booted system_server. Replaying boot completed.")
         dispatchBootCompleted()
       }
     }
@@ -78,13 +85,16 @@ object AevixService : IAevixDaemon.Stub() {
       processName: String,
       heartBeat: IBinder
   ): IFrameworkService? {
-    // This call is forwarded by the system-server bridge after it captured the original
-    // app's kernel UID/PID. The Binder caller here is system_server, so only its UID can be
-    // authenticated at this hop; comparing Binder.getCallingPid() with the forwarded app PID
-    // would reject every legitimate app process.
-    if (Binder.getCallingUid() != 1000) {
+    // App-process identities are forwarded by system_server, so their PID differs from this
+    // Binder caller. The system_server branch below instead requires an exact UID/PID match.
+    if (Binder.getCallingUid() != Process.SYSTEM_UID) {
       Log.w(TAG, "Unauthorized attachProcess call")
       return null
+    }
+    // system_server has its own authenticated rendezvous and may repeat it after a daemon
+    // restart. App processes still use the one-shot registration path below.
+    if (processName == "system") {
+      return SystemServerService.attachProcess(uid, pid, processName, heartBeat)
     }
     if (FrameworkService.hasRegister(uid, pid)) return null
 
@@ -101,6 +111,13 @@ object AevixService : IAevixDaemon.Stub() {
   }
 
   override fun preStartManager() = ManagerService.preStartManager()
+
+  override fun reconnectSystemModule(
+      packageName: String,
+      loadedVersionCode: Long,
+      hotReloadable: Boolean,
+  ): IModuleService? =
+      FrameworkService.reconnectSystemModule(packageName, loadedVersionCode, hotReloadable)
 
   private fun createReceiver() =
       object : IIntentReceiver.Stub() {

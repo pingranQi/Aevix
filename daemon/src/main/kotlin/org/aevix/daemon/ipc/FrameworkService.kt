@@ -13,10 +13,12 @@ import java.util.concurrent.atomic.AtomicLong
 import org.aevix.ipc.LoadedModule
 import org.aevix.ipc.IProcessChannel
 import org.aevix.ipc.IFrameworkService
+import org.aevix.ipc.IModuleService
 import org.aevix.daemon.data.ConfigCache
 import org.aevix.daemon.data.InlineHookProcessPolicy
 import org.aevix.daemon.data.PreferenceStore
 import org.aevix.daemon.data.FileSystem
+import org.aevix.daemon.data.ModuleDatabase
 import org.aevix.daemon.system.FIRST_APPLICATION_UID
 import org.aevix.daemon.system.PER_USER_RANGE
 import org.aevix.daemon.utils.InstallerVerifier
@@ -51,6 +53,7 @@ object FrameworkService : IFrameworkService.Stub() {
   data class ProcessKey(val uid: Int, val pid: Int)
 
   private val processes = ConcurrentHashMap<ProcessKey, ProcessInfo>()
+  private val processRegistrationLock = Any()
 
   /** One module generation loaded into one process: what a hot reload request addresses. */
   class HotReloadTarget(
@@ -63,6 +66,7 @@ object FrameworkService : IFrameworkService.Stub() {
       val hotReloadable: Boolean,
   ) {
     val state = AtomicInteger(HookedProcess.TARGET_STATE_UP_TO_DATE)
+    @Volatile var mayBackfillVersion = true
   }
 
   private val hotReloadTargets = ConcurrentHashMap<Long, HotReloadTarget>()
@@ -103,14 +107,17 @@ object FrameworkService : IFrameworkService.Stub() {
     }
 
     override fun binderDied() {
-      synchronized(this) {
+      synchronized(processRegistrationLock) {
         dead = true
         // Identity-aware removal cannot delete a newer process reusing this (uid, pid).
-        processes.remove(key, this)
-        targetIds.values.forEach { hotReloadTargets.remove(it) }
-        targetIds.clear()
+        if (processes.remove(key, this)) {
+          synchronized(this) {
+            targetIds.values.forEach { hotReloadTargets.remove(it) }
+            targetIds.clear()
+          }
+        }
+        runCatching { heartBeat.unlinkToDeath(this, 0) }
       }
-      runCatching { heartBeat.unlinkToDeath(this, 0) }
     }
   }
 
@@ -193,7 +200,7 @@ object FrameworkService : IFrameworkService.Stub() {
   // system_server records its targets before PMS exists, so they start without a version.
   fun backfillLoadedVersions() {
     hotReloadTargets.values
-        .filter { it.loadedVersionCode == 0L }
+        .filter { it.loadedVersionCode == 0L && it.mayBackfillVersion }
         .forEach { target ->
           ConfigCache.state.modules[target.modulePackageName]
               ?.versionCode
@@ -333,9 +340,67 @@ object FrameworkService : IFrameworkService.Stub() {
     return super.onTransact(code, data, reply, flags)
   }
 
-  fun registerHeartBeat(uid: Int, pid: Int, processName: String, heartBeat: IBinder): Boolean {
-    val info = ProcessInfo(ProcessKey(uid, pid), processName, heartBeat)
-    return runCatching { info.register() }.getOrDefault(false)
+  fun registerHeartBeat(uid: Int, pid: Int, processName: String, heartBeat: IBinder): Boolean =
+      synchronized(processRegistrationLock) {
+        val key = ProcessKey(uid, pid)
+        processes[key]?.let { current ->
+          // The system_server handshake is repeatable after a daemon restart or partial recovery.
+          if (!current.dead && current.heartBeat.isBinderAlive) {
+            return@synchronized current.processName == processName
+          }
+          current.binderDied()
+        }
+        val info = ProcessInfo(key, processName, heartBeat)
+        runCatching { info.register() }.getOrDefault(false)
+      }
+
+  fun isSystemServerRegistered(): Boolean =
+      processes.values.any {
+        it.key.uid == Process.SYSTEM_UID &&
+            it.processName == "system" &&
+            !it.dead &&
+            it.heartBeat.isBinderAlive
+      }
+
+  fun reconnectSystemModule(
+      packageName: String,
+      loadedVersionCode: Long,
+      hotReloadable: Boolean,
+  ): IModuleService? {
+    val info = ensureRegistered()
+    if (info.key.uid != Process.SYSTEM_UID || info.processName != "system") {
+      throw SecurityException("Only system_server may restore its module connection")
+    }
+    require(loadedVersionCode >= 0L) { "Invalid loaded module version" }
+
+    if (!ConfigCache.ensureCacheReady()) {
+      throw RemoteException("Module cache is not ready")
+    }
+    if (ModuleDatabase.systemServerModuleRows().none { it.packageName == packageName }) return null
+
+    // Reuse the daemon cache-owned service. Do not load code or stage libraries for an already
+    // running module generation merely to restore its Binder connection.
+    val moduleService = ConfigCache.getModuleService(packageName)
+    synchronized(info) {
+      if (info.dead || processes[info.key] !== info) {
+        throw RemoteException("system_server registration expired during module reconnect")
+      }
+      info.targetIds.computeIfAbsent(packageName) {
+        val id = nextHotReloadTargetId.getAndIncrement()
+        hotReloadTargets[id] =
+            HotReloadTarget(
+                id = id,
+                modulePackageName = packageName,
+                processName = info.processName,
+                uid = info.key.uid,
+                pid = info.key.pid,
+                loadedVersionCode = loadedVersionCode,
+                hotReloadable = hotReloadable,
+            ).apply { mayBackfillVersion = false }
+        id
+      }
+    }
+    return moduleService
   }
 
   fun hasRegister(uid: Int, pid: Int): Boolean {

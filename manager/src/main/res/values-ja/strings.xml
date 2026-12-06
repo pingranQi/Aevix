@@ -422,4 +422,7 @@
     <string name="inline_hook_backend_summary">Which engine installs native inline hooks. New processes use the chosen engine; a reboot applies it to everything already running.</string>
     <string name="inline_hook_backend_dobby">Dobby</string>
     <string name="inline_hook_backend_shadowhook">ShadowHook</string>
+    <string name="daemon_down_title">Aevix のデーモンが実行されていません</string>
+    <string name="daemon_down_summary">フレームワークの状態を確認できません。Root 管理アプリで Aevix モジュールがインストールされ、有効になっていることを確認してください。KernelSU などでカーネルモジュールを起動後に読み込んだ場合、post-fs-data の処理が既に終了している可能性があります。ソフト再起動するか、Root 管理アプリから post-fs-data の処理を再実行してください。</string>
+    <string name="info_daemon_not_running">—（デーモン未実行）</string>
 </resources>

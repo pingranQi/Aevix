@@ -15,6 +15,7 @@ import org.aevix.daemon.system.*
 
 private const val TAG = "AevixPreferenceStore"
 private const val INVALIDATE_ART_INLINE_HOOKS_KEY_PREFIX = "invalidate_art_inline_hooks:"
+private const val INVALIDATE_ART_INLINE_HOOKS_ORDER_KEY = "invalidate_art_inline_hooks_order"
 const val SYSTEM_UI_VIRTUAL_PACKAGE = "system"
 const val SYSTEM_UI_PROCESS = "system:ui"
 private const val MAX_PREFERENCE_BLOB_SIZE = 1024 * 1024
@@ -82,7 +83,20 @@ private class SafePreferenceObjectInputStream(input: ByteArrayInputStream) :
   }
 }
 
+/** Keep persisted enable order, appending legacy/missing entries deterministically. */
+internal fun mergeInlineHookPackageOrder(
+    enabledPackages: Set<String>,
+    storedOrder: Set<*>?,
+): LinkedHashSet<String> =
+    LinkedHashSet<String>().apply {
+      storedOrder?.filterIsInstance<String>()?.filter { it in enabledPackages }?.forEach(::add)
+      enabledPackages.sorted().forEach(::add)
+    }
+
 object PreferenceStore {
+
+  // Serialize concurrent manager toggles so two apps enabled at once cannot lose ordering updates.
+  private val inlineHookOrderLock = Any()
 
   fun getModulePrefs(
       packageName: String,
@@ -201,21 +215,36 @@ object PreferenceStore {
   fun setInlineHookBackend(backend: Int) =
       updateModulePref("lspd", 0, "config", "inline_hook_backend", backend)
 
-  fun getInvalidateArtInlineHookPackages(): Set<String> =
-      getModulePrefs("lspd", 0, "config")
-          .asSequence()
-          .filter { (key, value) -> key.startsWith(INVALIDATE_ART_INLINE_HOOKS_KEY_PREFIX) && value == true }
-          .map { (key, _) -> key.removePrefix(INVALIDATE_ART_INLINE_HOOKS_KEY_PREFIX) }
-          .filter { it.isNotBlank() }
-          .toSet()
-
-  fun setInvalidateArtInlineHooks(packageName: String, enabled: Boolean): Boolean {
-    val normalized = packageName.trim()
-    if (normalized.isEmpty()) return false
-    updateModulePref("lspd", 0, "config", INVALIDATE_ART_INLINE_HOOKS_KEY_PREFIX + normalized,
-        if (enabled) true else null)
-    return true
+  fun getInvalidateArtInlineHookPackages(): Set<String> {
+    val prefs = getModulePrefs("lspd", 0, "config")
+    val enabled =
+        prefs.asSequence()
+            .filter { (key, value) ->
+              key.startsWith(INVALIDATE_ART_INLINE_HOOKS_KEY_PREFIX) && value == true
+            }
+            .map { (key, _) -> key.removePrefix(INVALIDATE_ART_INLINE_HOOKS_KEY_PREFIX) }
+            .filter { it.isNotBlank() }
+            .toSet()
+    return mergeInlineHookPackageOrder(enabled, prefs[INVALIDATE_ART_INLINE_HOOKS_ORDER_KEY] as? Set<*>)
   }
+
+  fun setInvalidateArtInlineHooks(packageName: String, enabled: Boolean): Boolean =
+      synchronized(inlineHookOrderLock) {
+        val normalized = packageName.trim()
+        if (normalized.isEmpty()) return@synchronized false
+        val order = LinkedHashSet(getInvalidateArtInlineHookPackages())
+        if (enabled) order.add(normalized) else order.remove(normalized)
+        updateModulePrefs(
+            "lspd",
+            0,
+            "config",
+            mapOf(
+                INVALIDATE_ART_INLINE_HOOKS_KEY_PREFIX + normalized to if (enabled) true else null,
+                INVALIDATE_ART_INLINE_HOOKS_ORDER_KEY to order,
+            ),
+        )
+        true
+      }
 
   fun shouldInvalidateArtInlineHooks(processName: String, uid: Int): Boolean {
     val configured = getInvalidateArtInlineHookPackages()

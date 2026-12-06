@@ -432,4 +432,7 @@
     <string name="inline_hook_backend_summary">Which engine installs native inline hooks. New processes use the chosen engine; a reboot applies it to everything already running.</string>
     <string name="inline_hook_backend_dobby">Dobby</string>
     <string name="inline_hook_backend_shadowhook">ShadowHook</string>
+    <string name="daemon_down_title">Aevix 데몬이 실행되고 있지 않습니다</string>
+    <string name="daemon_down_summary">프레임워크 상태를 확인할 수 없습니다. 루트 관리자에서 Aevix 모듈이 설치되어 있고 활성화되어 있는지 확인하세요. KernelSU 등에서 커널 모듈을 부팅 후에 로드하면 post-fs-data 단계가 이미 지나갔을 수 있습니다. 소프트 재부팅하거나 루트 관리자의 post-fs-data 단계를 다시 실행해 보세요.</string>
+    <string name="info_daemon_not_running">— (데몬 실행 중 아님)</string>
 </resources>

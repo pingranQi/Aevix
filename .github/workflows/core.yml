@@ -74,6 +74,12 @@ jobs:
       - name: Test module hot-reload generation handoff
         run: python3 xposed/tests/test_hot_reload_generation_contract.py
 
+      - name: Test self-scoped native library classloader ownership
+        run: python3 xposed/tests/test_self_scope_native_library_contract.py
+
+      - name: Test system_server daemon reattachment
+        run: python3 xposed/tests/test_system_server_reconnect_contract.py
+
       - name: Check translations
         run: |
           python3 manager/tools/check_translations.py manager/src/main/res

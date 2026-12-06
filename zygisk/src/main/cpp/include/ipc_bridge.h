@@ -54,10 +54,10 @@ public:
     bool IsSystemServerRunning(JNIEnv *env);
 
     /**
-     * @brief Requests the system_server's dedicated Binder from the host service.
+     * @brief Requests the authenticated framework Binder through the system_server rendezvous.
      * @param env JNI environment pointer.
      * @param bridgeServiceName rendezvous point used by the system_server
-     * @return A ScopedLocalRef to the Binder object, or nullptr on failure.
+     * @return A ScopedLocalRef to IFrameworkService, or nullptr if its handshake fails.
      */
     lsplant::ScopedLocalRef<jobject> RequestSystemServerBinder(JNIEnv *env,
                                                                std::string bridgeServiceName);

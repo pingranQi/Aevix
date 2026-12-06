@@ -117,11 +117,24 @@ fun InlineHookInvalidationPicker(
     var query by rememberSaveable { mutableStateOf("") }
     val needle = query.trim().lowercase()
     val visibleApps =
-        remember(state.apps, needle) {
+        remember(state.apps, state.selectedPackages, needle) {
+            // LinkedHashSet iteration order is the enable order: newly enabled packages are
+            // appended, while disabling one removes only its own position.
+            val enabledOrder =
+                state.selectedPackages.withIndex().associate { (index, packageName) ->
+                    packageName to index
+                }
+            val orderedApps =
+                state.apps.sortedWith(
+                    compareBy<InlineHookAppOption> {
+                        enabledOrder[it.packageName] ?: Int.MAX_VALUE
+                    }.thenBy { it.appName.ifBlank { it.packageName }.lowercase() }
+                        .thenBy { it.packageName }
+                )
             if (needle.isEmpty()) {
-                state.apps
+                orderedApps
             } else {
-                state.apps.filter { app ->
+                orderedApps.filter { app ->
                     val label = app.appName.ifBlank { app.packageName }
                     label.lowercase().contains(needle) ||
                         app.packageName.lowercase().contains(needle)

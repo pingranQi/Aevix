@@ -28,6 +28,19 @@ class PreferenceStoreSerializationTest {
   }
 
   @Test
+  fun inlineHookPackageOrderPreservesEnableSequenceAndMigratesLegacyEntries() {
+    val enabled = linkedSetOf("pkg.third", "pkg.first", "pkg.second")
+    assertEquals(
+        linkedSetOf("pkg.second", "pkg.third", "pkg.first"),
+        mergeInlineHookPackageOrder(enabled, linkedSetOf("pkg.second", "pkg.third")),
+    )
+    assertEquals(
+        linkedSetOf("pkg.first", "pkg.second", "pkg.third"),
+        mergeInlineHookPackageOrder(enabled, null),
+    )
+  }
+
+  @Test
   fun rejectsApplicationDefinedSerializableClasses() {
     val bytes =
         ByteArrayOutputStream().also { output ->

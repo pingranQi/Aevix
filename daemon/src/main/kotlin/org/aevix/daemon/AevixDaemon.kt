@@ -266,7 +266,6 @@ object AevixDaemon {
                   // looks us up under `serial`, which its predecessor has just freed by dying,
                   // and it broadcasts a boot of its own that there is no need to replay.
                   startedAfterSystemServer = false
-                  SystemServerService.systemServerRequested = false
                   SystemServerService.registerProxyService(proxyServiceName)
                   ManagerService.guard = null // Remove dead guard
                   Handler(Looper.getMainLooper()).post { sendToBridge(binder, true) }

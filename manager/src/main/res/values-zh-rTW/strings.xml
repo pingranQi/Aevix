@@ -433,4 +433,7 @@
     <string name="inline_hook_backend_summary">用於安裝原生內聯 Hook 的引擎。新啟動的行程會使用所選引擎；重新啟動後會對所有行程生效。</string>
     <string name="inline_hook_backend_dobby">Dobby</string>
     <string name="inline_hook_backend_shadowhook">ShadowHook</string>
+    <string name="daemon_down_title">Aevix 背景服務未執行</string>
+    <string name="daemon_down_summary">無法查詢框架狀態。請確認 Root 管理器中的 Aevix 模組已安裝並啟用。如果 KernelSU 等 Root 實作在開機後才載入核心模組，post-fs-data 階段可能已經錯過；請嘗試軟重新啟動，或重新執行 Root 管理器的 post-fs-data 階段。</string>
+    <string name="info_daemon_not_running">—（背景服務未執行）</string>
 </resources>
