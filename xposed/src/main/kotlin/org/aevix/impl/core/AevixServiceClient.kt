@@ -7,7 +7,6 @@ import org.aevix.ipc.IProcessChannel
 import org.aevix.ipc.IFrameworkService
 import org.aevix.ipc.IAevixDaemon
 import org.aevix.util.Log
-import org.aevix.impl.AevixModuleManager
 
 /**
  * Singleton client for managing IPC communication with the injected manager service. Handles Binder
