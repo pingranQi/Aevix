@@ -125,7 +125,6 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_aevix_daemon_env_Dex2OatServer_do
             }
             mounted[i] = true;
         }
-        execlp("resetprop", "resetprop", "--delete", "dalvik.vm.dex2oat-flags", nullptr);
     } else {
         LOGI("Disable dex2oat wrapper");
         bool unmount_ok = true;
@@ -135,12 +134,30 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_aevix_daemon_env_Dex2OatServer_do
         if (!unmount_ok) _exit(1);
         // Never restore a globally visible compiler property. The wrapper owns the
         // per-invocation flag, including when it is later disabled for SELinux compatibility.
-        execlp("resetprop", "resetprop", "--delete", "dalvik.vm.dex2oat-flags", nullptr);
     }
 
-    // Mount state is already applied. A missing/failed resetprop must be logged but must not
-    // report the mount operation itself as failed to the Kotlin state machine.
-    PLOGE("exec resetprop");
+    // Run resetprop separately: its exit status must not be mistaken for the mount helper's result.
+    const pid_t resetprop_pid = fork();
+    if (resetprop_pid < 0) {
+        PLOGE("fork resetprop");
+    } else if (resetprop_pid == 0) {
+        execlp("resetprop", "resetprop", "--delete", "dalvik.vm.dex2oat-flags", nullptr);
+        PLOGE("exec resetprop");
+        _exit(127);
+    } else {
+        int resetprop_status = 0;
+        pid_t waited;
+        do {
+            waited = waitpid(resetprop_pid, &resetprop_status, 0);
+        } while (waited < 0 && errno == EINTR);
+        if (waited < 0) {
+            PLOGE("waitpid resetprop");
+        } else if (!WIFEXITED(resetprop_status) || WEXITSTATUS(resetprop_status) != 0) {
+            LOGW("resetprop failed with status %d after dex2oat mount operation", resetprop_status);
+        }
+    }
+
+    // The mount/unmount result was already established above; resetprop is best-effort.
     _exit(0);
 }
 
