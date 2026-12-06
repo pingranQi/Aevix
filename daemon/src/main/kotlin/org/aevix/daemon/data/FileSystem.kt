@@ -754,7 +754,9 @@ object FileSystem {
                 Log.e(TAG, "Failed to export output of ${cmd.firstOrNull()}", t)
                 runCatching { os.closeEntry() }
               } finally {
-                if (!output.delete()) output.deleteOnExit()
+                if (output.exists() && !output.delete()) {
+                  Log.w(TAG, "Could not delete temporary log output ${output.absolutePath}")
+                }
               }
             }
 
