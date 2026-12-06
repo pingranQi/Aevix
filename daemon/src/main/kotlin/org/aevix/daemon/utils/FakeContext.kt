@@ -45,8 +45,17 @@ class FakeContext(private val fakePackageName: String = "android") : ContextWrap
                 }
               }
               .getOrNull()
+              ?.apply {
+                // Some framework parsers leave android:process unset; MTK's drawable cache assumes it exists.
+                if (processName == null) processName = "android"
+              }
     }
-    return systemAppInfo ?: ApplicationInfo()
+    return systemAppInfo
+        ?: ApplicationInfo().apply {
+          packageName = fakePackageName
+          // Keep the fabricated context on the system-process early-return path.
+          processName = "system"
+        }
   }
 
   override fun getContentResolver(): ContentResolver? {
