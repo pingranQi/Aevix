@@ -202,11 +202,15 @@ object FileSystem {
   fun chattr0(path: Path): Boolean {
     return runCatching {
           val fd = Os.open(path.toString(), OsConstants.O_RDONLY, 0)
-          // 0x40086602 for 64-bit, 0x40046602 for 32-bit (FS_IOC_SETFLAGS)
-          val req = if (Process.is64Bit()) 0x40086602 else 0x40046602
-          HiddenApiBridge.Os_ioctlInt(fd, req, 0)
-          Os.close(fd)
-          true
+          try {
+            // 0x40086602 for 64-bit, 0x40046602 for 32-bit (FS_IOC_SETFLAGS)
+            val req = if (Process.is64Bit()) 0x40086602 else 0x40046602
+            HiddenApiBridge.Os_ioctlInt(fd, req, 0)
+            true
+          } finally {
+            // Always release the descriptor, including when the ioctl or hidden API bridge fails.
+            Os.close(fd)
+          }
         }
         .recover { e -> if (e is ErrnoException && e.errno == OsConstants.ENOTSUP) true else false }
         .getOrDefault(false)
