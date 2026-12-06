@@ -55,6 +55,13 @@ fi
 
 [ "$debug" = "true" ] && log -p d -t "Aevix" "Starting daemon $*"
 
+# Keep bootstrap stderr: failures before LogcatMonitor starts otherwise disappear.
+# Do not let an unwritable log directory prevent app_process from starting.
+logDir="/data/adb/lspd/log"
+bootstrapLog="$logDir/bootstrap.log"
+mkdir -p "$logDir" 2>/dev/null
+( : >>"$bootstrapLog" ) 2>/dev/null || bootstrapLog=/dev/null
+
 # Launch the daemon.
 #
 # app_process64 outright, not the plain `app_process` symlink: vendors have shipped that symlink
@@ -63,4 +70,7 @@ fi
 # The fallback keeps a device that somehow lacks the explicit name working.
 app_process=/system/bin/app_process64
 [ -x "$app_process" ] || app_process=/system/bin/app_process
-exec "$app_process" $java_options /system/bin --nice-name=Aevixd org.aevix.daemon.AevixDaemon "$@" >/dev/null 2>&1
+"$app_process" $java_options /system/bin --nice-name=Aevixd org.aevix.daemon.AevixDaemon "$@" >/dev/null 2>>"$bootstrapLog"
+status=$?
+echo "Aevixd exited with code $status" >>"$bootstrapLog" 2>/dev/null
+exit "$status"
