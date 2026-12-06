@@ -46,7 +46,7 @@ object Dex2OatServer {
       d32: String?,
       r64: String?,
       d64: String?
-  )
+  ): Boolean
 
   private external fun setSockCreateContext(context: String?): Boolean
 
@@ -89,16 +89,23 @@ object Dex2OatServer {
 
       when {
         !enforcing -> {
-          if (compatibility == DEX2OAT_OK) doMount(false)
+          if (compatibility == DEX2OAT_OK && !doMount(false)) {
+            compatibility = DEX2OAT_MOUNT_FAILED
+            SelinuxObserver.stopWatching()
+            return
+          }
           compatibility = DEX2OAT_SELINUX_PERMISSIVE
         }
         hasSePolicyErrors() -> {
-          if (compatibility == DEX2OAT_OK) doMount(false)
+          if (compatibility == DEX2OAT_OK && !doMount(false)) {
+            compatibility = DEX2OAT_MOUNT_FAILED
+            SelinuxObserver.stopWatching()
+            return
+          }
           compatibility = DEX2OAT_SEPOLICY_INCORRECT
         }
         compatibility != DEX2OAT_OK -> {
-          doMount(true)
-          if (notMounted()) {
+          if (!doMount(true) || notMounted()) {
             doMount(false)
             compatibility = DEX2OAT_MOUNT_FAILED
             SelinuxObserver.stopWatching()
@@ -235,9 +242,8 @@ object Dex2OatServer {
     return false
   }
 
-  private fun doMount(enabled: Boolean) {
-    doMountNative(enabled, dex2oatArray[0], dex2oatArray[1], dex2oatArray[2], dex2oatArray[3])
-  }
+  private fun doMount(enabled: Boolean): Boolean =
+      doMountNative(enabled, dex2oatArray[0], dex2oatArray[1], dex2oatArray[2], dex2oatArray[3])
 
   fun start() {
     if (compilerOpenFailed) {
@@ -258,8 +264,7 @@ object Dex2OatServer {
     }
 
     if (notMounted()) {
-      doMount(true)
-      if (notMounted()) {
+      if (!doMount(true) || notMounted()) {
         doMount(false)
         compatibility = DEX2OAT_MOUNT_FAILED
         return
