@@ -56,7 +56,7 @@ bool UnmountIfMounted(const char *target) {
 }
 }  // namespace
 
-extern "C" JNIEXPORT void JNICALL Java_org_aevix_daemon_env_Dex2OatServer_doMountNative(
+extern "C" JNIEXPORT jboolean JNICALL Java_org_aevix_daemon_env_Dex2OatServer_doMountNative(
     JNIEnv *env, jobject, jboolean enabled, jstring r32, jstring d32, jstring r64, jstring d64) {
     char dex2oat32[PATH_MAX] = {};
     char dex2oat64[PATH_MAX] = {};
@@ -66,18 +66,18 @@ extern "C" JNIEXPORT void JNICALL Java_org_aevix_daemon_env_Dex2OatServer_doMoun
     if (!has64) PLOGE("resolve realpath for bin/dex2oat64");
 
     ScopedUtfChars r32p(env, r32);
-    if (env->ExceptionCheck()) return;
+    if (env->ExceptionCheck()) return JNI_FALSE;
     ScopedUtfChars d32p(env, d32);
-    if (env->ExceptionCheck()) return;
+    if (env->ExceptionCheck()) return JNI_FALSE;
     ScopedUtfChars r64p(env, r64);
-    if (env->ExceptionCheck()) return;
+    if (env->ExceptionCheck()) return JNI_FALSE;
     ScopedUtfChars d64p(env, d64);
-    if (env->ExceptionCheck()) return;
+    if (env->ExceptionCheck()) return JNI_FALSE;
 
     const pid_t pid = fork();
     if (pid < 0) {
         PLOGE("fork dex2oat mount helper");
-        return;
+        return JNI_FALSE;
     }
     if (pid > 0) {
         int status = 0;
@@ -87,10 +87,13 @@ extern "C" JNIEXPORT void JNICALL Java_org_aevix_daemon_env_Dex2OatServer_doMoun
         } while (waited < 0 && errno == EINTR);
         if (waited < 0) {
             PLOGE("waitpid dex2oat mount helper");
-        } else if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-            LOGE("dex2oat mount helper exited with status %d", status);
+            return JNI_FALSE;
         }
-        return;
+        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+            LOGE("dex2oat mount helper exited with status %d", status);
+            return JNI_FALSE;
+        }
+        return JNI_TRUE;
     }
 
     UniqueFd ns(open("/proc/1/ns/mnt", O_RDONLY | O_CLOEXEC));
@@ -122,7 +125,6 @@ extern "C" JNIEXPORT void JNICALL Java_org_aevix_daemon_env_Dex2OatServer_doMoun
             }
             mounted[i] = true;
         }
-        execlp("resetprop", "resetprop", "--delete", "dalvik.vm.dex2oat-flags", nullptr);
     } else {
         LOGI("Disable dex2oat wrapper");
         bool unmount_ok = true;
@@ -132,11 +134,31 @@ extern "C" JNIEXPORT void JNICALL Java_org_aevix_daemon_env_Dex2OatServer_doMoun
         if (!unmount_ok) _exit(1);
         // Never restore a globally visible compiler property. The wrapper owns the
         // per-invocation flag, including when it is later disabled for SELinux compatibility.
-        execlp("resetprop", "resetprop", "--delete", "dalvik.vm.dex2oat-flags", nullptr);
     }
 
-    PLOGE("exec resetprop");
-    _exit(127);
+    // Run resetprop separately: its exit status must not be mistaken for the mount helper's result.
+    const pid_t resetprop_pid = fork();
+    if (resetprop_pid < 0) {
+        PLOGE("fork resetprop");
+    } else if (resetprop_pid == 0) {
+        execlp("resetprop", "resetprop", "--delete", "dalvik.vm.dex2oat-flags", nullptr);
+        PLOGE("exec resetprop");
+        _exit(127);
+    } else {
+        int resetprop_status = 0;
+        pid_t waited;
+        do {
+            waited = waitpid(resetprop_pid, &resetprop_status, 0);
+        } while (waited < 0 && errno == EINTR);
+        if (waited < 0) {
+            PLOGE("waitpid resetprop");
+        } else if (!WIFEXITED(resetprop_status) || WEXITSTATUS(resetprop_status) != 0) {
+            LOGW("resetprop failed with status %d after dex2oat mount operation", resetprop_status);
+        }
+    }
+
+    // The mount/unmount result was already established above; resetprop is best-effort.
+    _exit(0);
 }
 
 static int setsockcreatecon_raw(const char *context) {

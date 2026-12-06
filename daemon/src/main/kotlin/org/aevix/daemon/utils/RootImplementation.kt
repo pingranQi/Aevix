@@ -2,8 +2,11 @@ package org.aevix.daemon.utils
 
 import android.util.Log
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStreamReader
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import org.aevix.ipc.IFrameworkInstallReceiver
 import org.aevix.ipc.IManagerService
 
@@ -109,10 +112,47 @@ object RootImplementation {
     for (path in candidates) {
       val result =
           runCatching {
-                val process = ProcessBuilder(listOf(path) + args).redirectErrorStream(false).start()
-                val output =
-                    BufferedReader(InputStreamReader(process.inputStream)).use { it.readText() }
-                if (process.waitFor() == 0 && output.isNotBlank()) path to output else null
+                // Discard stderr rather than merge it into version output: diagnostics must not
+                // corrupt parsers such as Magisk's numeric -V response.
+                val process =
+                    ProcessBuilder(listOf(path) + args).redirectError(File("/dev/null")).start()
+                val output = ByteArrayOutputStream()
+                val reader =
+                    thread(start = true, isDaemon = true, name = "AevixRootProbe-$path") {
+                      process.inputStream.use { input ->
+                        val buffer = ByteArray(4096)
+                        while (true) {
+                          val count = input.read(buffer)
+                          if (count < 0) break
+                          // Probe output is tiny; cap retained diagnostics but keep draining the pipe.
+                          val remaining = 64 * 1024 - output.size()
+                          if (remaining > 0) output.write(buffer, 0, minOf(count, remaining))
+                        }
+                      }
+                    }
+
+                val exited = process.waitFor(3, TimeUnit.SECONDS)
+                if (!exited) {
+                  process.destroyForcibly()
+                  process.waitFor()
+                  // Closing our pipe also releases the reader if a child inherited stdout.
+                  runCatching { process.inputStream.close() }
+                  reader.join(1000)
+                  null
+                } else {
+                  reader.join(1000)
+                  if (reader.isAlive) {
+                    // A forked descendant may keep stdout open after the probed process exits.
+                    runCatching { process.inputStream.close() }
+                    reader.join(1000)
+                  }
+                  if (reader.isAlive) {
+                    null
+                  } else {
+                    val text = output.toString(Charsets.UTF_8.name())
+                    if (process.exitValue() == 0 && text.isNotBlank()) path to text else null
+                  }
+                }
               }
               .getOrNull()
       if (result != null) return result

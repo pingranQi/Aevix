@@ -92,11 +92,9 @@ class CommitArchive(private val file: File, private val stateFile: File, private
      * Later lines win, which is what makes appending a rewritten head window correct rather than
      * corrupting: the newest copy of a commit is the one that ends up furthest down the file.
      */
-    fun read(): List<GhCommit> {
-        parsed?.let {
-            return it
-        }
-        return parse().also { parsed = it }
+    fun read(): List<GhCommit> = synchronized(writeLock) {
+        parsed?.let { return@synchronized it }
+        parse().also { parsed = it }
     }
 
     /**
@@ -206,12 +204,19 @@ class CommitArchive(private val file: File, private val stateFile: File, private
         synchronized(writeLock) {
             runCatching {
                     val tmp = File(file.parentFile, file.name + ".tmp")
-                    tmp.writeText(
-                        unique.joinToString("\n", postfix = "\n") { json.encodeToString(it) }
-                    )
-                    tmp.renameTo(file)
-                    parsed = unique
-                    lineCount = unique.size
+                    try {
+                        tmp.writeText(
+                            unique.joinToString("\n", postfix = "\n") { json.encodeToString(it) }
+                        )
+                        check(tmp.renameTo(file)) {
+                            "Could not atomically replace commit archive ${file.absolutePath}"
+                        }
+                        parsed = unique
+                        lineCount = unique.size
+                    } finally {
+                        // A failed rename must not leave a stale staging file beside the archive.
+                        if (tmp.exists()) tmp.delete()
+                    }
                 }
                 .onFailure { e ->
                     logW("feed: rewriting the archive failed", e)

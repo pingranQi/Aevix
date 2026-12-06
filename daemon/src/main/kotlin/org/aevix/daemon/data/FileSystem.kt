@@ -27,6 +27,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Properties
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -202,11 +203,15 @@ object FileSystem {
   fun chattr0(path: Path): Boolean {
     return runCatching {
           val fd = Os.open(path.toString(), OsConstants.O_RDONLY, 0)
-          // 0x40086602 for 64-bit, 0x40046602 for 32-bit (FS_IOC_SETFLAGS)
-          val req = if (Process.is64Bit()) 0x40086602 else 0x40046602
-          HiddenApiBridge.Os_ioctlInt(fd, req, 0)
-          Os.close(fd)
-          true
+          try {
+            // 0x40086602 for 64-bit, 0x40046602 for 32-bit (FS_IOC_SETFLAGS)
+            val req = if (Process.is64Bit()) 0x40086602 else 0x40046602
+            HiddenApiBridge.Os_ioctlInt(fd, req, 0)
+            true
+          } finally {
+            // Always release the descriptor, including when the ioctl or hidden API bridge fails.
+            Os.close(fd)
+          }
         }
         .recover { e -> if (e is ErrnoException && e.errno == OsConstants.ENOTSUP) true else false }
         .getOrDefault(false)
@@ -685,11 +690,73 @@ object FileSystem {
             }
 
             fun addProcOutput(name: String, vararg cmd: String) {
-              runCatching {
-                val proc = ProcessBuilder(*cmd).start()
+              val output =
+                  runCatching {
+                        File.createTempFile("aevix-proc-", ".log", basePath.toFile())
+                      }
+                      .getOrElse {
+                        Log.e(TAG, "Could not create temporary output for ${cmd.firstOrNull()}", it)
+                        return
+                      }
+              try {
+                val proc =
+                    try {
+                      ProcessBuilder(*cmd)
+                          // Consume stderr as well; a child blocked on a full stderr pipe never exits.
+                          .redirectErrorStream(true)
+                          // A file avoids a pipe reader holding up waitFor() or the ZIP writer.
+                          .redirectOutput(output)
+                          .start()
+                    } catch (t: Throwable) {
+                      Log.e(TAG, "Could not start ${cmd.firstOrNull()}", t)
+                      return
+                    }
+
+                var interrupted = false
+                val completed =
+                    try {
+                      proc.waitFor(30, TimeUnit.SECONDS)
+                    } catch (e: InterruptedException) {
+                      interrupted = true
+                      proc.destroyForcibly()
+                      false
+                    }
+
+                if (!completed) {
+                  proc.destroyForcibly()
+                  val stopped =
+                      try {
+                        proc.waitFor(5, TimeUnit.SECONDS)
+                      } catch (e: InterruptedException) {
+                        interrupted = true
+                        false
+                      }
+                  Log.w(
+                      TAG,
+                      "${cmd.firstOrNull()} exceeded its deadline or was interrupted; stopped=$stopped")
+                  if (!stopped) {
+                    Log.e(TAG, "Could not confirm termination of ${cmd.firstOrNull()}; omitting output")
+                    if (interrupted) Thread.currentThread().interrupt()
+                    return
+                  }
+                } else if (proc.exitValue() != 0) {
+                  Log.w(TAG, "${cmd.firstOrNull()} exited with status ${proc.exitValue()}")
+                }
+
+                if (interrupted) Thread.currentThread().interrupt()
                 os.putNextEntry(ZipEntry(name))
-                proc.inputStream.use { it.copyTo(os) }
+                output.inputStream().use { it.copyTo(os) }
+                if (!completed) {
+                  os.write("\n[command timed out after 30 seconds; output may be incomplete]\n".toByteArray())
+                }
                 os.closeEntry()
+              } catch (t: Throwable) {
+                Log.e(TAG, "Failed to export output of ${cmd.firstOrNull()}", t)
+                runCatching { os.closeEntry() }
+              } finally {
+                if (output.exists() && !output.delete()) {
+                  Log.w(TAG, "Could not delete temporary log output ${output.absolutePath}")
+                }
               }
             }
 

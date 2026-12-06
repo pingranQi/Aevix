@@ -59,7 +59,11 @@ class InjectedModuleService(private val packageName: String) : IModuleService.St
       val subscriber = Subscriber(userId, callback)
       groupCallbacks.add(subscriber)
       runCatching { callback.asBinder().linkToDeath({ groupCallbacks.remove(subscriber) }, 0) }
-          .onFailure { Log.w(TAG, "requestRemotePreferences linkToDeath failed", it) }
+          .onFailure {
+            // A callback that is already dead must not remain strongly retained in this group.
+            groupCallbacks.remove(subscriber)
+            Log.w(TAG, "requestRemotePreferences linkToDeath failed", it)
+          }
     }
     return bundle
   }

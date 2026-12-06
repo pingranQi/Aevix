@@ -2,8 +2,10 @@ package org.aevix.daemon.utils
 
 import android.os.Build
 import android.util.Log
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 import org.aevix.daemon.system.packageManager
 
 /**
@@ -71,18 +73,72 @@ object PackageOptimizer {
 
   /** Android 14+: dexopt and profiles are owned by the ART Service, reachable through its shell. */
   private object ShellBackend : Backend {
+    private const val PROCESS_TIMEOUT_SECONDS = 120L
+    private const val MAX_OUTPUT_BYTES = 64 * 1024
+
     override fun clearProfiles(packageName: String): Boolean =
-        exec("cmd package art clear-app-profiles $packageName").first == 0
+        exec("cmd", "package", "art", "clear-app-profiles", packageName).first == 0
 
     override fun compile(packageName: String): Boolean {
-      val (exitCode, output) = exec("cmd package compile -m speed-profile -f $packageName")
+      val (exitCode, output) =
+          exec("cmd", "package", "compile", "-m", "speed-profile", "-f", packageName)
       return exitCode == 0 && output.contains("Success")
     }
 
-    private fun exec(command: String): Pair<Int, String> {
-      val process = Runtime.getRuntime().exec(command)
-      val output = BufferedReader(InputStreamReader(process.inputStream)).use { it.readText() }
-      return process.waitFor() to output
+    private fun exec(vararg command: String): Pair<Int, String> {
+      val process =
+          ProcessBuilder(*command).redirectError(File("/dev/null")).start()
+      val output = ByteArrayOutputStream()
+      val reader =
+          Thread(
+              {
+                runCatching {
+                  process.inputStream.use { input ->
+                    val buffer = ByteArray(4096)
+                    var retained = 0
+                    while (true) {
+                      val count = input.read(buffer)
+                      if (count < 0) break
+                      // Drain the complete stream while retaining only bounded diagnostics.
+                      val size = minOf(count, MAX_OUTPUT_BYTES - retained)
+                      if (size > 0) {
+                        output.write(buffer, 0, size)
+                        retained += size
+                      }
+                    }
+                  }
+                }.onFailure { Log.w(TAG, "Failed to read ${command.firstOrNull()} output", it) }
+              },
+              "AevixPackageOptimizerOutput")
+              .apply { isDaemon = true }
+
+      reader.start()
+      try {
+        if (!process.waitFor(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+          process.destroyForcibly()
+          process.waitFor(5, TimeUnit.SECONDS)
+          throw IOException("${command.firstOrNull()} command timed out")
+        }
+
+        reader.join(5_000)
+        if (reader.isAlive) {
+          runCatching { process.inputStream.close() }
+          reader.join(1_000)
+        }
+        if (reader.isAlive) {
+          throw IOException("${command.firstOrNull()} output reader did not terminate")
+        }
+        return process.exitValue() to output.toString(Charsets.UTF_8.name())
+      } catch (e: InterruptedException) {
+        process.destroyForcibly()
+        runCatching { process.waitFor(5, TimeUnit.SECONDS) }
+        runCatching { process.inputStream.close() }
+        runCatching { reader.join(1_000) }
+        Thread.currentThread().interrupt()
+        throw e
+      } finally {
+        if (process.isAlive) process.destroyForcibly()
+      }
     }
   }
 

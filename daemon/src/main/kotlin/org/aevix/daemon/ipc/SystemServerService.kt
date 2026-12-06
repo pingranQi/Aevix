@@ -95,10 +95,12 @@ private object ServiceRegistrationWatcher {
  * would generate a dispatch table nothing ever entered, and would have to state a descriptor that
  * nothing ever checks.
  */
-object SystemServerService : Binder(), IBinder.DeathRecipient {
+object SystemServerService : Binder() {
 
-  private var proxyServiceName: String? = null
-  private var originService: IBinder? = null
+  @Volatile private var proxyServiceName: String? = null
+  @Volatile private var originService: IBinder? = null
+  private val originServiceLock = Any()
+  private var originDeathRecipient: IBinder.DeathRecipient? = null
 
   // Latched from a binder thread when system_server attaches, cleared from another when it dies,
   // and read on the daemon's main thread.
@@ -143,9 +145,41 @@ object SystemServerService : Binder(), IBinder.DeathRecipient {
    */
   internal fun adoptOriginService(name: String, binder: IBinder) {
     if (binder === this) return
-    Log.d(TAG, "Intercepted system service registration with name `$name`")
-    originService = binder
-    runCatching { binder.linkToDeath(this, 0) }
+    synchronized(originServiceLock) {
+      if (originService === binder) return
+      Log.d(TAG, "Intercepted system service registration with name `$name`")
+
+      // Tie the death callback to this exact binder. A delayed death notification from a replaced
+      // service must not clear the newer service from the forwarding slot.
+      originDeathRecipient?.let { previous ->
+        originService?.let { old -> runCatching { old.unlinkToDeath(previous, 0) } }
+      }
+      originService = null
+      originDeathRecipient = null
+
+      val recipient =
+          IBinder.DeathRecipient {
+            synchronized(originServiceLock) {
+              if (originService === binder) {
+                originService = null
+                originDeathRecipient = null
+              }
+            }
+          }
+      runCatching {
+            binder.linkToDeath(recipient, 0)
+            if (binder.isBinderAlive) {
+              originDeathRecipient = recipient
+              originService = binder
+            } else {
+              binder.unlinkToDeath(recipient, 0)
+            }
+          }
+          .onFailure {
+            // Do not publish a binder whose death could not be observed.
+            Log.w(TAG, "Cannot monitor intercepted service `$name`", it)
+          }
+    }
   }
 
   /**
@@ -183,6 +217,23 @@ object SystemServerService : Binder(), IBinder.DeathRecipient {
     return FrameworkService
   }
 
+  /**
+   * Clears the intercepted service when the daemon observes a system_server restart.
+   * Also used by the per-binder death recipient above; identity checks prevent stale callbacks
+   * from clearing a replacement binder.
+   */
+  fun binderDied() {
+    synchronized(originServiceLock) {
+      val binder = originService
+      val recipient = originDeathRecipient
+      originService = null
+      originDeathRecipient = null
+      if (binder != null && recipient != null) {
+        runCatching { binder.unlinkToDeath(recipient, 0) }
+      }
+    }
+  }
+
   override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
     originService?.let {
       // This is unlikely to happen unless system_server restarts / crashes, since we intentionally
@@ -218,8 +269,4 @@ object SystemServerService : Binder(), IBinder.DeathRecipient {
     }
   }
 
-  override fun binderDied() {
-    originService?.unlinkToDeath(this, 0)
-    originService = null
-  }
 }

@@ -61,13 +61,9 @@ object BridgeService {
     /** How long `system_server` will hold a binder thread waiting for the daemon's answer. */
     private const val ATTACH_TIMEOUT_MS = 2000L
 
-    /** Cleans up service references if the remote Aevix daemon crashes. */
-    private val serviceRecipient: DeathRecipient = DeathRecipient {
-        Log.e(TAG, "Aevix daemin service died.")
-        serviceBinder?.unlinkToDeath(this.serviceRecipient, 0)
-        serviceBinder = null
-        service = null
-    }
+    /** Serializes replacement and death handling for the active daemon connection. */
+    private val serviceLock = Any()
+    private var serviceRecipient: DeathRecipient? = null
 
     /** Returns the active Aevix daemin service interface. */
     @JvmStatic fun getService(): IAevixDaemon? = service
@@ -83,33 +79,62 @@ object BridgeService {
             return
         }
 
-        // Cleanup old death recipient if we are re-initializing
+        // Allow blocking calls since we are often in a synchronous fork path.
+        val blockingBinder = Binder_allowBlocking(binder)
+        val newService = IAevixDaemon.Stub.asInterface(blockingBinder)
         val token = Binder.clearCallingIdentity()
         try {
-            serviceBinder?.unlinkToDeath(serviceRecipient, 0)
+            synchronized(serviceLock) {
+                if (serviceBinder === blockingBinder) return
+                serviceRecipient?.let { previous ->
+                    serviceBinder?.let { old -> runCatching { old.unlinkToDeath(previous, 0) } }
+                }
+                serviceBinder = null
+                service = null
+                serviceRecipient = null
+
+                // Bind the callback to this exact binder. A delayed death notification from an
+                // older daemon must never clear a replacement connection.
+                val recipient = DeathRecipient {
+                    synchronized(serviceLock) {
+                        if (serviceBinder === blockingBinder) {
+                            serviceBinder = null
+                            service = null
+                            serviceRecipient = null
+                        }
+                    }
+                    Log.e(TAG, "Aevix daemon service died.")
+                }
+                try {
+                    blockingBinder.linkToDeath(recipient, 0)
+                    if (!blockingBinder.isBinderAlive) {
+                        runCatching { blockingBinder.unlinkToDeath(recipient, 0) }
+                        return
+                    }
+                    serviceRecipient = recipient
+                    serviceBinder = blockingBinder
+                    service = newService
+                } catch (e: Throwable) {
+                    runCatching { blockingBinder.unlinkToDeath(recipient, 0) }
+                    Log.e(TAG, "Failed to link to service death", e)
+                    return
+                }
+            }
         } finally {
             Binder.restoreCallingIdentity(token)
         }
 
-        // Allow blocking calls since we are often in a synchronous fork path
-        val blockingBinder = Binder_allowBlocking(binder)
-        serviceBinder = blockingBinder
-        service = IAevixDaemon.Stub.asInterface(blockingBinder)
-
-        runCatching { blockingBinder.linkToDeath(serviceRecipient, 0) }
-            .onFailure { Log.e(TAG, "Failed to link to service death", it) }
-
-        // Provide the system context to the service so it can manage system-wide states
+        // Provide the system context to the service so it can manage system-wide states.
         runCatching {
                 val activityThread = ActivityThread.currentActivityThread()
                 val at = activityThread.applicationThread as android.app.IApplicationThread
                 val atBinder = at.asBinder()
                 val systemCtx = activityThread.systemContext
-                service?.dispatchSystemServerContext(atBinder, Context_getActivityToken(systemCtx))
+                newService?.dispatchSystemServerContext(atBinder, Context_getActivityToken(systemCtx))
             }
             .onFailure { Log.e(TAG, "Failed to dispatch system context", it) }
 
-        Log.i(TAG, "Aevix daemin service binder linked.")
+        Log.i(TAG, "Aevix daemon binder linked.")
     }
 
     /** Handles manual parcel transactions. Called via reflection/JNI from the native hook. */
