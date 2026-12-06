@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.Process
+import android.os.SystemProperties
 import android.telephony.TelephonyManager
 import android.util.Log
 import hidden.HiddenApiBridge
@@ -71,7 +72,7 @@ object AevixService : IAevixDaemon.Stub() {
       runCatching { registerReceivers() }
           .onFailure { Log.e(TAG, "Failed to register OS receivers", it) }
 
-      if (AevixDaemon.startedAfterSystemServer) {
+      if (AevixDaemon.startedAfterSystemServer || SystemProperties.get("sys.boot_completed") == "1") {
         Log.i(TAG, "Connected to an already booted system_server. Replaying boot completed.")
         dispatchBootCompleted()
       }
