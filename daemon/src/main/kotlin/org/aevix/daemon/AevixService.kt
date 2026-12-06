@@ -88,7 +88,7 @@ object AevixService : IAevixDaemon.Stub() {
     // app's kernel UID/PID. The Binder caller here is system_server, so only its UID can be
     // authenticated at this hop; comparing Binder.getCallingPid() with the forwarded app PID
     // would reject every legitimate app process.
-    if (Binder.getCallingUid() != 1000) {
+    if (Binder.getCallingUid() != Process.SYSTEM_UID) {
       Log.w(TAG, "Unauthorized attachProcess call")
       return null
     }
