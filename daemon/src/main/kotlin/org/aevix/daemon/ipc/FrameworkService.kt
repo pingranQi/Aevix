@@ -380,7 +380,7 @@ object FrameworkService : IFrameworkService.Stub() {
 
     // Reuse the daemon cache-owned service. Do not load code or stage libraries for an already
     // running module generation merely to restore its Binder connection.
-    val module = ConfigCache.state.modules[packageName]?.takeUnless { it.code.legacy } ?: return null
+    val moduleService = ConfigCache.getModuleService(packageName)
     synchronized(info) {
       if (info.dead || processes[info.key] !== info) {
         throw RemoteException("system_server registration expired during module reconnect")
@@ -400,7 +400,7 @@ object FrameworkService : IFrameworkService.Stub() {
         id
       }
     }
-    return module.service
+    return moduleService
   }
 
   fun hasRegister(uid: Int, pid: Int): Boolean {
