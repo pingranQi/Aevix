@@ -80,6 +80,7 @@ object AevixDaemon {
    * alive is the same one that releases it.
    */
   @Volatile private var bridgeBinder: IBinder? = null
+  private val bridgeBinderLock = Any()
 
   @JvmStatic
   fun main(args: Array<String>) {
@@ -236,13 +237,26 @@ object AevixDaemon {
             Thread.sleep(1000)
           }
 
-          // Setup death recipient to handle system_server crashes
+          val activeBridge = bridgeService
+              ?: throw IllegalStateException("Bridge service disappeared before linking")
+
+          // Tie death handling to this exact system_server generation. A delayed callback from an
+          // old binder must not clear the replacement connection.
           val deathRecipient =
               object : IBinder.DeathRecipient {
                 override fun binderDied() {
+                  val isCurrent =
+                      synchronized(bridgeBinderLock) {
+                        if (bridgeBinder !== activeBridge) {
+                          false
+                        } else {
+                          bridgeBinder = null
+                          true
+                        }
+                      }
+                  if (!isCurrent) return
                   Log.w(TAG, "System Server died! Clearing caches and re-injecting...")
-                  bridgeBinder?.unlinkToDeath(this, 0)
-                  bridgeBinder = null
+                  runCatching { activeBridge.unlinkToDeath(this, 0) }
                   clearSystemCaches()
                   SystemServerService.binderDied() // Cleanup old references
                   // Nothing will look the invented name up again, so stop holding it.
@@ -252,18 +266,16 @@ object AevixDaemon {
                   // looks us up under `serial`, which its predecessor has just freed by dying,
                   // and it broadcasts a boot of its own that there is no need to replay.
                   startedAfterSystemServer = false
-                  // And the question of whether a module reached system_server is about the one
-                  // ahead of us, not the one that died with ours inside it.
                   SystemServerService.systemServerRequested = false
-                  // Re-claim the service name immediately to ensure that when system_server
-                  // restarts, our proxy is already there for the Zygisk module to find.
                   SystemServerService.registerProxyService(proxyServiceName)
                   ManagerService.guard = null // Remove dead guard
                   Handler(Looper.getMainLooper()).post { sendToBridge(binder, true) }
                 }
               }
-          bridgeService.linkToDeath(deathRecipient, 0)
-          bridgeBinder = bridgeService // see [bridgeBinder]: the link is only as alive as this
+          activeBridge.linkToDeath(deathRecipient, 0)
+          synchronized(bridgeBinderLock) {
+            bridgeBinder = activeBridge // see [bridgeBinder]: the link is only as alive as this
+          }
 
           // Try sending the Binder payload (up to 3 times)
           var success = false
@@ -273,7 +285,7 @@ object AevixDaemon {
             try {
               data.writeInt(ACTION_SEND_BINDER)
               data.writeStrongBinder(binder)
-              success = bridgeService.transact(BRIDGE_TRANSACTION_CODE, data, reply, 0) == true
+              success = activeBridge.transact(BRIDGE_TRANSACTION_CODE, data, reply, 0) == true
               reply.readException()
               if (success) break
             } finally {
