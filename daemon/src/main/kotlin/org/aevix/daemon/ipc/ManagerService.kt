@@ -24,7 +24,9 @@ import android.util.Log
 import android.view.IWindowManager
 import hidden.HiddenApiBridge
 import io.github.libxposed.service.IXposedService
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.aevix.ipc.DeviceUser
@@ -640,9 +642,55 @@ object ManagerService : IManagerService.Stub() {
       value?.let { add(it) }
     }
     val process = ProcessBuilder(command).redirectErrorStream(true).start()
-    val output = process.inputStream.bufferedReader().use { it.readText() }
-    process.waitFor()
-    return output.ifBlank { null }
+    val output = ByteArrayOutputStream()
+    val reader =
+        Thread(
+            {
+              runCatching {
+                process.inputStream.use { input ->
+                  val buffer = ByteArray(4096)
+                  var retained = 0
+                  while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    // Keep draining after the cap so the child cannot block on a full pipe.
+                    val size = minOf(count, 64 * 1024 - retained)
+                    if (size > 0) {
+                      output.write(buffer, 0, size)
+                      retained += size
+                    }
+                  }
+                }
+              }.onFailure { Log.w(TAG, "Failed to read settings command output", it) }
+            },
+            "AevixSettingsOutput")
+            .apply { isDaemon = true }
+
+    reader.start()
+    try {
+      if (!process.waitFor(10, TimeUnit.SECONDS)) {
+        process.destroyForcibly()
+        process.waitFor(5, TimeUnit.SECONDS)
+        throw IOException("settings command timed out")
+      }
+
+      reader.join(5_000)
+      if (reader.isAlive) {
+        runCatching { process.inputStream.close() }
+        reader.join(1_000)
+      }
+      if (reader.isAlive) throw IOException("settings command output reader did not terminate")
+      return output.toString(Charsets.UTF_8.name()).ifBlank { null }
+    } catch (e: InterruptedException) {
+      process.destroyForcibly()
+      runCatching { process.waitFor(5, TimeUnit.SECONDS) }
+      runCatching { process.inputStream.close() }
+      runCatching { reader.join(1_000) }
+      Thread.currentThread().interrupt()
+      throw e
+    } finally {
+      if (process.isAlive) process.destroyForcibly()
+    }
   }
 
   override fun writeBugReport(zipFd: ParcelFileDescriptor) {
