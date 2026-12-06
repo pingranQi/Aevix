@@ -48,6 +48,8 @@ data class FrameworkStatus(
     val dex2oatWrapperState: Int = IManagerService.DEX2OAT_OK,
     val sepolicyLoaded: Boolean = false,
     val systemServerInjected: Boolean = false,
+    /** True only after the daemon answered; false health fields otherwise mean unknown. */
+    val daemonReachable: Boolean = false,
     /**
      * Which build the running framework is: what commit it came from and where it was built.
      *
@@ -473,6 +475,7 @@ class HomeViewModel(
                 dex2oatWrapperState = dex2oat,
                 sepolicyLoaded = sepolicy,
                 systemServerInjected = systemServer,
+                daemonReachable = true,
             )
 
         if (versionCode > 0) {
