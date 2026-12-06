@@ -1,5 +1,6 @@
 package org.aevix.daemon.data
 
+import android.content.Context
 import android.content.res.AssetManager
 import android.content.res.Resources
 import android.os.Binder
@@ -35,6 +36,7 @@ import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import org.aevix.ipc.ModuleCode
 import org.aevix.daemon.BuildConfig
+import org.aevix.daemon.utils.FakeContext
 import org.aevix.daemon.utils.ObfuscationManager
 
 private const val TAG = "AevixFileSystem"
@@ -241,7 +243,17 @@ object FileSystem {
           isAccessible = true
         }
     addAssetPath.invoke(am, daemonApkPath.toString())
-    @Suppress("DEPRECATION") Resources(am, null, null)
+    @Suppress("DEPRECATION")
+    Resources(am, null, null).also { res ->
+      // MediaTek MIUI/HyperOS may dereference ResourcesImpl.mAppContext while caching drawables.
+      // The daemon has no ContextImpl-created app context, so provide the same safe stub used elsewhere.
+      runCatching {
+        val impl = Resources::class.java.getDeclaredMethod("getImpl").invoke(res)
+        Class.forName("android.content.res.ResourcesImpl")
+            .getDeclaredMethod("setAppContext", Context::class.java)
+            .invoke(impl, FakeContext())
+      }
+    }
   }
 
   /** Loads a single DEX file into SharedMemory, optionally applying obfuscation. */
