@@ -141,7 +141,7 @@ esac
 ui_print "- Device platform: $ARCH ($ABI)"
 
 ui_print "- Extracting root module files"
-for file in module.prop action.sh service.sh uninstall.sh sepolicy.rule cli daemon; do
+for file in module.prop action.sh service.sh emulated-soft-reboot.sh post-fs-data.sh uninstall.sh sepolicy.rule cli daemon; do
     extract "$ZIPFILE" "$file" "$MODPATH"
 done
 
