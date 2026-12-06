@@ -697,8 +697,28 @@ object ManagerService : IManagerService.Stub() {
                       Log.w(TAG, "Install receiver is gone; continuing", it)
                     }
               }
-          runCatching { receiver.onFinished(exit) }
-              .onFailure { Log.w(TAG, "Could not report install result", it) }
+          // The callback is oneway by design so a dead or paused manager cannot stall a flash.
+          // A full receiver transaction buffer can still reject the final result; retry briefly
+          // after the queued output has had time to drain rather than strand its UI in "Flashing".
+          var reportFailure: Throwable? = null
+          for (attempt in 0..3) {
+            val report = runCatching { receiver.onFinished(exit) }
+            if (report.isSuccess) {
+              reportFailure = null
+              break
+            }
+            reportFailure = report.exceptionOrNull()
+            if (attempt < 3) {
+              try {
+                Thread.sleep(100L shl attempt)
+              } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                reportFailure = interrupted
+                break
+              }
+            }
+          }
+          reportFailure?.let { Log.w(TAG, "Could not report install result after retries", it) }
         }
         .apply {
           name = "aevix-framework-install"
