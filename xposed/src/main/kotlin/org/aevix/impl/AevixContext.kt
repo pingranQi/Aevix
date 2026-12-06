@@ -133,14 +133,14 @@ class AevixContext(
             .onFailure {
                 // Falling back keeps the hook working, at the cost of handing the hooker the type
                 // ART produced instead of the one the interface promises.
-                Log.w(TAG, "Cannot present <clinit> of ${'$'}{clinit.declaringClass.name} as a Method", it)
+                Log.w(TAG, "Cannot present <clinit> of ${clinit.declaringClass.name} as a Method", it)
             }
             .getOrDefault(clinit)
     }
 
     /**
-     * Resolving <clinit> through JNI runs the class's static initializer, which is the event a hook
-     * on it exists to observe, so locate it from the method layout instead. Reflection over
+     * Resolving <clinit> through JNI runs the class's static initializer, which is the event a
+     * hook on it exists to observe, so locate it from the method layout instead. Reflection over
      * declared members does not initialize the class, and ArtMethod addresses are read from the
      * reflected objects rather than through jmethodIDs, which a debuggable process hands out as
      * indices.
@@ -192,22 +192,18 @@ class AevixContext(
     }
 
     /**
-     * A module's own logging, which is the only channel it has for saying what went wrong.
-     *
-     * The trace comes from [Log.getStackTraceString], our own, not `android.util.Log`'s — that one
-     * discards the trace outright for any [java.net.UnknownHostException] cause chain, so a module
-     * reporting a failed request got its message and a blank line after it, with nothing to say
-     * whose code the request was made from.
+     * Route module messages through the stable framework tag so the native log collector includes
+     * them in the module log regardless of the custom tag supplied by the module.
      */
     override fun log(priority: Int, tag: String?, msg: String, tr: Throwable?) {
-        val finalTag = tag ?: "AevixContext"
-        val prefix = if (packageName.isNotEmpty()) "$packageName: " else ""
+        val source = listOfNotNull(packageName.ifEmpty { null }, tag).joinToString("/")
         val fullMsg = buildString {
-            append(prefix).append(msg)
+            if (source.isNotEmpty()) append(source).append(": ")
+            append(msg)
             if (tr != null) {
                 append("\n").append(Log.getStackTraceString(tr))
             }
         }
-        Log.println(priority, finalTag, fullMsg)
+        Log.println(priority, TAG, fullMsg)
     }
 }
