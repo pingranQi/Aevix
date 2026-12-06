@@ -112,9 +112,10 @@ object RootImplementation {
     for (path in candidates) {
       val result =
           runCatching {
-                // Merge stderr and drain asynchronously: a full stderr pipe must not deadlock
-                // the probe while the caller is waiting for stdout to reach EOF.
-                val process = ProcessBuilder(listOf(path) + args).redirectErrorStream(true).start()
+                // Discard stderr rather than merge it into version output: diagnostics must not
+                // corrupt parsers such as Magisk's numeric -V response.
+                val process =
+                    ProcessBuilder(listOf(path) + args).redirectError(File("/dev/null")).start()
                 val output = ByteArrayOutputStream()
                 val reader =
                     thread(start = true, isDaemon = true, name = "AevixRootProbe-$path") {
@@ -134,12 +135,23 @@ object RootImplementation {
                 if (!exited) {
                   process.destroyForcibly()
                   process.waitFor()
+                  // Closing our pipe also releases the reader if a child inherited stdout.
+                  runCatching { process.inputStream.close() }
                   reader.join(1000)
                   null
                 } else {
                   reader.join(1000)
-                  val text = output.toString(Charsets.UTF_8.name())
-                  if (process.exitValue() == 0 && text.isNotBlank()) path to text else null
+                  if (reader.isAlive) {
+                    // A forked descendant may keep stdout open after the probed process exits.
+                    runCatching { process.inputStream.close() }
+                    reader.join(1000)
+                  }
+                  if (reader.isAlive) {
+                    null
+                  } else {
+                    val text = output.toString(Charsets.UTF_8.name())
+                    if (process.exitValue() == 0 && text.isNotBlank()) path to text else null
+                  }
                 }
               }
               .getOrNull()
