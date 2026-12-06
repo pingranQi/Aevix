@@ -68,13 +68,24 @@ object Dex2OatServer {
         return
       }
 
+      // The enforce node is tri-state: read failure or unexpected content is not proof
+      // that SELinux is permissive. Keep the last known mount/status until it can be read.
       val enforcing =
           runCatching {
                 Files.newInputStream(Paths.get("/sys/fs/selinux/enforce")).use {
-                  it.read() == '1'.code
+                  when (it.read()) {
+                    '1'.code -> true
+                    '0'.code -> false
+                    else -> null
+                  }
                 }
               }
-              .getOrDefault(false)
+              .onFailure { Log.w(TAG, "Cannot read SELinux enforcing state", it) }
+              .getOrNull()
+      if (enforcing == null) {
+        Log.w(TAG, "SELinux enforcing state is unavailable; retaining current dex2oat state")
+        return
+      }
 
       when {
         !enforcing -> {
