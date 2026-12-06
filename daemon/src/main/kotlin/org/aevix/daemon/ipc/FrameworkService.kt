@@ -373,8 +373,7 @@ object FrameworkService : IFrameworkService.Stub() {
     }
     require(loadedVersionCode >= 0L) { "Invalid loaded module version" }
 
-    ConfigCache.warmUp()
-    if (!ConfigCache.state.isCacheReady && !ConfigCache.awaitReady(3000L)) {
+    if (!ConfigCache.ensureCacheReady()) {
       throw RemoteException("Module cache is not ready")
     }
     if (ModuleDatabase.systemServerModuleRows().none { it.packageName == packageName }) return null
