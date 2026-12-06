@@ -191,7 +191,7 @@ object SystemServerService : Binder() {
 
   /**
    * Registers system_server and answers with its framework service, or null if this is not
-   * system_server. Only ever called from [onTransact] below.
+   * system_server. Used by the initial native rendezvous and the existing bridge after daemon restart.
    */
   internal fun attachProcess(
       claimedUid: Int,
