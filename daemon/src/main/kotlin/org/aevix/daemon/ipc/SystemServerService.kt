@@ -107,8 +107,8 @@ object SystemServerService : Binder() {
   private val originServiceLock = Any()
   private var originDeathRecipient: IBinder.DeathRecipient? = null
 
-  // Latched from a binder thread when system_server attaches, cleared from another when it dies,
-  // and read on the daemon's main thread.
+  // Derived from the live heartbeat registration, so daemon restarts and Binder death are
+  // reflected without a second mutable flag that can drift from the process registry.
   val systemServerRequested: Boolean
     get() = FrameworkService.isSystemServerRegistered()
 
