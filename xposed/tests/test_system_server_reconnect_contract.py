@@ -11,6 +11,7 @@ context = (root / "xposed/src/main/kotlin/org/aevix/impl/AevixContext.kt").read_
 prefs = (root / "xposed/src/main/kotlin/org/aevix/impl/AevixRemotePreferences.kt").read_text()
 daemon_service = (root / "daemon/src/main/kotlin/org/aevix/daemon/AevixService.kt").read_text()
 framework = (root / "daemon/src/main/kotlin/org/aevix/daemon/ipc/FrameworkService.kt").read_text()
+config_cache = (root / "daemon/src/main/kotlin/org/aevix/daemon/data/ConfigCache.kt").read_text()
 system_server = (root / "daemon/src/main/kotlin/org/aevix/daemon/ipc/SystemServerService.kt").read_text()
 aidl = (root / "services/daemon-service/src/main/aidl/org/aevix/ipc/IAevixDaemon.aidl").read_text()
 native = (root / "zygisk/src/main/cpp/ipc_bridge.cpp").read_text()
@@ -50,6 +51,8 @@ assert "SystemServerService.attachProcess(uid, pid, processName, heartBeat)" in 
 assert 'SystemProperties.get("sys.boot_completed") == "1"' in daemon_service
 assert "fun reconnectSystemModule(" in framework
 assert "ModuleDatabase.systemServerModuleRows()" in framework
+assert "fun getModuleService(packageName: String): IModuleService" in config_cache
+assert "ConfigCache.getModuleService(packageName)" in framework
 assert "mayBackfillVersion = false" in framework
 assert "Binder.getCallingPid() != pid" in system_server
 assert "get() = FrameworkService.isSystemServerRegistered()" in system_server
