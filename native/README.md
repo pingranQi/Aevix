@@ -15,15 +15,19 @@ This module defines the central abstractions and manages the runtime state. It's
 
 -   **`Context`**: An abstract base class that defines the injection lifecycle. It contains pure virtual methods like `LoadDex` and `SetupEntryClass`. The consumer of this library (e.g., the Zygisk module) must inherit from `Context` and provide the concrete implementations for these steps.
 -   **`ConfigBridge`**: A simple, native-side singleton that acts as a cache for configuration data (specifically, the obfuscation map) that is fetched and provided by the consumer.
--   **`native_api`**: Hooks `do_dlopen` and calls `native_init` for registered native modules. Native API v3 exposes the existing Dobby/ShadowHook inline-hook functions and YukiPLT-backed PLT/GOT hook/unhook functions. PLT requests select one already-loaded image and one unique `JUMP_SLOT` import by name; ambiguous or unsupported imports fail without inline-hook fallback. The opaque PLT handle retains YukiPLT recovery state and must be passed by address to `unhookPltFunc` until consumed.
+-   **`native_api`**: Hooks `do_dlopen` and calls `native_init` for registered native modules. Native API v4 preserves the v2/v3 inline and basic PLT entry offsets, then appends YukiPLT function-import, batch, rule-lifecycle and explicit inline-fallback APIs. The opaque PLT handle retains YukiPLT recovery state and must be passed by address to `unhookPltFunc` until consumed.
+
+Module-load callbacks are published as immutable atomic snapshots. Registered native module names are matched before the original `do_dlopen` call, and their first load receives Bionic `RTLD_NODELETE`. This intentionally keeps callback code mapped for the process lifetime; it avoids trying to reopen a library from the wrong linker namespace and prevents ClassLoader collection from invalidating a stored function pointer. A hot reload that loads a distinct native-library image therefore retains the old image and its callback until process exit; restart the process to reclaim those generations. This is a deliberate safety/resource trade-off, not unload support. Native modules with callbacks therefore trade unloadability for safety and retain their native image until process exit.
+
+Initialization is keyed by the module ELF load bias (not the opaque `dlopen` handle, which may be reused). Per-image initialization state coordinates concurrent loads without waiting for user `native_init` code. A concurrent load that arrives before the callback is published is delivered only to callbacks already registered; this avoids cross-thread loader deadlocks. User callbacks run without a global dispatch mutex and may execute concurrently on multiple loader threads. Callback implementations must be thread-safe and reentrant. Register a module library name before its first load so Aevix can apply `RTLD_NODELETE` at load time.
 
 ### PLT/GOT hooks
 
-Native modules receive `hookPltFunc(image, symbol, replacement, original, &handle)` and
-`unhookPltFunc(&handle)` through Native API v3. `image` accepts an already-loaded soname,
-basename or exact path. This initial integration exposes YukiPLT's unique name-based
-`JUMP_SLOT` operation only; it does not enable automatic image tracking, GLOB_DAT/APS2
-selection or inline-hook fallback.
+Native modules receive the basic `hookPltFunc(image, symbol, replacement, original, &handle)`
+and `unhookPltFunc(&handle)` entry points in the v3-compatible prefix. This path keeps its
+unique name-based `JUMP_SLOT` semantics. Native API v4 adds the extended function-import,
+batch, rule-management and opt-in fallback entry points described below; consumers must check
+`entries->version >= 4` before reading them.
 
 Keep original-output storage and replacement code alive until unhook succeeds, then establish
 call-site quiescence before reclaiming either. If hook or unhook returns a non-success
@@ -54,3 +58,21 @@ This is the most significant module and represents the library's primary service
 ## 3. Build System
 
 The library is configured with CMake to be built as a **static library (`libnative.a`)**. All external dependencies are also linked statically for maximum portability.
+
+
+## Native API v4: managed YukiPLT imports
+
+Native API v4 appends function-import, batch, rule-management and opt-in fallback entries. The v2/v3 fields remain at their original offsets. Consumers must check `entries->version >= 4` before reading any appended field; v3 consumers remain layout-compatible.
+
+- `hookPltFunctionFunc` opts into function imports. The caller selects relocation source/type masks; use `kNativePltSourceJmprel | kNativePltSourceDynamic | kNativePltSourceAndroidPacked` and `kNativePltTypeJumpSlot | kNativePltTypeGlobDat` for the normal Android RELA/APS2 coverage. On ARM32, use the REL and Android REL source bits where supported.
+- `hookPltBatchFunc` installs 1..64 function-import requests into one already-loaded image under one YukiPLT transaction. Batches are per image; callers invoke it once per image.
+- `addPltRuleFunc` registers a path- or basename-matched image rule. Aevix refreshes registered YukiPLT rules after each successful `do_dlopen`, after the native-module callback lock is released. Call `refreshPltRulesFunc` to cover images already loaded before rule registration.
+- Rule `originals` storage is borrowed and must remain writable and alive until the rule is removed and all replacement calls have quiesced. A zero capacity disables original publication.
+- `removePltRuleFunc` removes one rule; `unhookAllPltRulesFunc` restores all currently managed rule bindings and suspends automatic refresh. An explicit `refreshPltRulesFunc` resumes rule application; loader-triggered refreshes never clear this suspension. Neither operation makes replacement code safe to unload until the caller has established call-site quiescence.
+- `hookPltWithFallbackFunc` is explicit opt-in. It first tries YukiPLT JUMP_SLOT/GLOB_DAT (including native packed relocation sources); fallback is attempted only for `SYMBOL_NOT_FOUND` or `NO_HASH_TABLE`; ambiguous matches, unsupported relocations/formats, permission failures and indeterminate operations never fall back. The inline hook is resolved from the already-loaded image. Inline fallback changes the function entry and therefore affects all callers, not only the selected image. The manager retains an RTLD_NOLOAD handle until unhook succeeds, pinning the target image and its dependency graph. Do not enable it when caller-scoped behavior is required.
+
+The function-import API requires YukiPLT's `YUKIPLT_C_FEATURE_FUNCTION_IMPORTS`; REL/Android REL requests additionally require `YUKIPLT_C_FEATURE_REL_IMPORTS`. Unsupported feature combinations fail closed. YukiPLT's own selector validation rejects non-function imports and nonzero effective addends for GLOB_DAT. APS2 support is supplied by the pinned YukiPLT implementation and remains subject to its parser's format/ABI constraints.
+
+The inline fallback validates that `dlsym` resolved the requested symbol inside the selected image itself. It uses `dladdr` plus a unique `dl_iterate_phdr` image match; dependency hits and ambiguous duplicate basenames fail closed.
+
+The automatic loader path refreshes rules after successful `do_dlopen`; it does not interpose `dlclose` or guarantee a rule is applied before the loader returns to the original caller. The refresh is deliberately outside Aevix's module-registry mutex. Refresh/remove/unhook-all reports are summarized in native logs; nonzero `failed` or `retained` counts require investigation and recovery. Callers must retain rule replacement code and original storage for the full rule lifetime.
