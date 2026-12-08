@@ -971,14 +971,21 @@ private fun ContributorRow(
 @Composable
 private fun ProjectFooter(feed: CommunityFeed, onClick: () -> Unit) {
     val repo = feed.repo ?: return
-    // The shared project footer — the same row LSPatch's Home shows, over its own repo.
-    RepoStatsRow(
-        stars = repo.stars,
-        forks = repo.forks,
-        openIssues = repo.openIssues,
-        license = repo.license?.spdxId,
-        onClick = onClick,
-    )
+    // Keep repository metadata visually grouped without changing its shared row behavior.
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
+        tonalElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        RepoStatsRow(
+            stars = repo.stars,
+            forks = repo.forks,
+            openIssues = repo.openIssues,
+            license = repo.license?.spdxId,
+            onClick = onClick,
+        )
+    }
 }
 
 /** Taps must land within this window of each other to count towards the same run. */
