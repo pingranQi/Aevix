@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,8 +58,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Tab
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -382,15 +381,13 @@ fun ModulesScreen(
             }
 
             if (tabs.size > 1) {
-                PrimaryTabRow(selectedTabIndex = pagerState.currentPage) {
-                    tabs.forEachIndexed { index, tab ->
-                        Tab(
-                            selected = pagerState.currentPage == index,
-                            onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
-                            text = { Text(tab.user.name, fontWeight = FontWeight.Medium) },
-                        )
-                    }
-                }
+                ModuleUserSegments(
+                    labels = tabs.map { it.user.name },
+                    selectedIndex = pagerState.currentPage,
+                    onSelected = { index ->
+                        scope.launch { pagerState.animateScrollToPage(index) }
+                    },
+                )
             }
 
             HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
@@ -664,6 +661,55 @@ LocalizedOverlay {
     }
 }
 
+/**
+ * Compact profile switcher inspired by Cofflon's PageSegments.
+ *
+ * The selected profile gets a raised tonal pill; the pager remains the source of truth.
+ */
+@Composable
+private fun ModuleUserSegments(
+    labels: List<String>,
+    selectedIndex: Int,
+    onSelected: (Int) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(colors.surfaceVariant.copy(alpha = 0.55f))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        labels.forEachIndexed { index, label ->
+            val selected = index == selectedIndex
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (selected) colors.surface else Color.Transparent)
+                    .selectable(
+                        selected = selected,
+                        role = Role.Tab,
+                        onClick = { onSelected(index) },
+                    )
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (selected) colors.onSurface else colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun ModulesHeader(
     active: Int,
@@ -806,7 +852,18 @@ private fun ModuleRow(
     // than becoming part of a number; an empty, framework-less scope passes nothing and the row
     // reserves no band.
     val scopePreview = facts?.scopePreview.orEmpty()
+    // Cofflon reference: separate modules into soft tonal cards instead of a single flat list.
+    // Keep Aevix's native row content, scope preview, selection gestures and state semantics.
+    val rowSurface = if (selected) {
+        colors.secondaryContainer.copy(alpha = 0.78f)
+    } else {
+        colors.surfaceVariant.copy(alpha = 0.30f)
+    }
     SharedModuleRow(
+        modifier = Modifier
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(rowSurface),
         icon = {
             AppIcon(
                 applicationInfo = module.applicationInfo,
