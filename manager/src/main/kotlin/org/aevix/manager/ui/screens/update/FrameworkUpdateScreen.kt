@@ -499,6 +499,7 @@ private fun UpdateBar(
         }
     }
 }
+}
 
 @Composable
 private fun failureText(code: Int): String =
