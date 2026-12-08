@@ -811,7 +811,12 @@ private fun AuthorFilterBar(
     onClear: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = colors.surfaceVariant.copy(alpha = 0.24f),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+    ) {
+      Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 Icons.Rounded.FilterAlt,
@@ -846,6 +851,7 @@ private fun AuthorFilterBar(
                 )
             }
         }
+      }
     }
 }
 
