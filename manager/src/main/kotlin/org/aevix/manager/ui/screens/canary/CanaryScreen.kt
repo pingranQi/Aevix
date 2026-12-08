@@ -33,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -177,8 +178,14 @@ private fun itemKey(item: CanaryItem): Any =
 @Composable
 private fun Preamble(overview: CanaryOverview) {
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(24.dp),
+        color = colors.surfaceVariant.copy(alpha = 0.28f),
+        tonalElevation = 1.dp,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 Icons.Rounded.Science,
                 contentDescription = null,
@@ -274,7 +281,7 @@ private fun Preamble(overview: CanaryOverview) {
             color = colors.onSurfaceVariant,
         )
         Spacer(Modifier.height(16.dp))
-        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.4f))
+        }
     }
 }
 
@@ -290,11 +297,15 @@ private fun BuildCard(span: CanarySpan, onInstall: (Long) -> Unit, onOpenUrl: (S
     val colors = MaterialTheme.colorScheme
     val release = span.release
 
-    Column(
-        Modifier.fillMaxWidth()
-            .clickable { onInstall(release.versionCode) }
-            .padding(horizontal = 20.dp, vertical = 14.dp)
+    Surface(
+        modifier = Modifier.fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clickable { onInstall(release.versionCode) },
+        shape = RoundedCornerShape(20.dp),
+        color = colors.surfaceVariant.copy(alpha = 0.24f),
+        tonalElevation = 1.dp,
     ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = stringResource(R.string.canary_build, release.versionCode),
@@ -364,11 +375,8 @@ private fun BuildCard(span: CanarySpan, onInstall: (Long) -> Unit, onOpenUrl: (S
                 PullRequestSlot(number = span.head?.pullRequest, onOpenUrl = onOpenUrl)
             }
         }
+        }
     }
-    HorizontalDivider(
-        modifier = Modifier.padding(horizontal = 20.dp),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-    )
 }
 
 /**
@@ -470,8 +478,14 @@ private fun StatusChip(label: String, color: Color) {
 @Composable
 private fun ReportFoot(onOpenReport: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(24.dp),
+        color = colors.surfaceVariant.copy(alpha = 0.28f),
+        tonalElevation = 1.dp,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 Icons.Rounded.BugReport,
                 contentDescription = null,
@@ -492,8 +506,9 @@ private fun ReportFoot(onOpenReport: () -> Unit) {
             color = colors.onSurfaceVariant,
         )
         Spacer(Modifier.height(12.dp))
-        FilledTonalButton(onClick = onOpenReport) {
-            Text(stringResource(R.string.home_open_issue))
+            FilledTonalButton(onClick = onOpenReport) {
+                Text(stringResource(R.string.home_open_issue))
+            }
         }
     }
 }
