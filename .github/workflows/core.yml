@@ -165,15 +165,25 @@ jobs:
       - name: Install Android API 37.1 platform
         run: sdkmanager "platforms;android-37.1"
 
-      # The runner image provides the pinned upstream CMake on PATH. Remove the
-      # SDK-managed CMake directory so Gradle cannot select a different SDK copy.
-      - name: Use runner-provided CMake
+      # AGP requires an exact CMake version. The runner image currently ships
+      # CMake 4.x, which does not satisfy the project's 3.31.12 pin.
+      # Install the official Kitware binary and point AGP at it explicitly.
+      - name: Install pinned CMake 3.31.12
         shell: bash
         run: |
           set -euo pipefail
-          rm -rf "$ANDROID_HOME/cmake"
-          cmake --version
-          command -v cmake
+          version=3.31.12
+          archive="$RUNNER_TEMP/cmake-$version-linux-x86_64.tar.gz"
+          install_root="$RUNNER_TEMP/cmake-$version-linux-x86_64"
+          curl -fsSL "https://github.com/Kitware/CMake/releases/download/v$version/cmake-$version-linux-x86_64.tar.gz" -o "$archive"
+          echo "0dc2e9a6860f06bf10bd8fadc03e35d9eeb4df46e33763a7e480e987758f385c  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          test -x "$install_root/bin/cmake"
+          printf 'cmake.dir=%s\\n' "$install_root" >> local.properties
+          echo "$install_root/bin" >> "$GITHUB_PATH"
+          echo "CMAKE_HOME=$install_root" >> "$GITHUB_ENV"
+          "$install_root/bin/cmake" --version
+          grep -F "cmake.dir=$install_root" local.properties
 
       - name: Test daemon and module runtime regressions
         run: ./gradlew :daemon:testDebugUnitTest :xposed:testDebugUnitTest --no-daemon --console=plain
