@@ -445,6 +445,7 @@ private fun StoreRow(entry: StoreEntry, onClick: () -> Unit) {
                 )
             }
         }
+        }
     }
 }
 
