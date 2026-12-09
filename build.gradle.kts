@@ -284,7 +284,7 @@ subprojects {
 
             buildFeatures.buildConfig = true
             externalNativeBuild.cmake {
-                version = "3.30.5"
+                version = "3.31.12"
                 buildStagingDirectory = layout.buildDirectory.get().asFile
             }
 
