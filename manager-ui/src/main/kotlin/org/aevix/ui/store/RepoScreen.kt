@@ -2,6 +2,7 @@ package org.aevix.ui.store
 
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.LowPriority
 import androidx.compose.material.icons.rounded.NewReleases
@@ -44,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -161,7 +163,6 @@ fun RepoScreen(
                     } else {
                         items(entries, key = { it.module.name }) { entry ->
                             StoreRow(entry = entry, onClick = { onModuleClick(entry.module.name) })
-                            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                         }
                     }
                 }
@@ -376,12 +377,14 @@ private fun StoreRow(entry: StoreEntry, onClick: () -> Unit) {
     val module = entry.module
     val colors = MaterialTheme.colorScheme
 
-    Column(
-        modifier =
-            Modifier.fillMaxWidth()
-                .clickable(onClick = onClick)
-                .padding(horizontal = 20.dp, vertical = 12.dp)
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
+        shape = RoundedCornerShape(18.dp),
+        color = colors.surfaceVariant.copy(alpha = 0.22f),
+        tonalElevation = 1.dp,
+        onClick = onClick,
     ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
         Text(
             text = module.title,
             style = MaterialTheme.typography.titleMedium,
@@ -441,6 +444,7 @@ private fun StoreRow(entry: StoreEntry, onClick: () -> Unit) {
                     color = colors.onSurfaceVariant,
                 )
             }
+        }
         }
     }
 }

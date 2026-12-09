@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +42,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -494,18 +496,28 @@ private fun androidx.compose.foundation.lazy.LazyListScope.communitySection(
     onOpenPullRequest: (Int) -> Unit,
     onOpenProfile: (Contributor) -> Unit,
 ) {
-    item { QuarterHeadline(feed, windowChanged) }
-
-    if (feed.contributors.isNotEmpty()) {
-        item {
-            ContributorRow(
-                contributors = feed.contributors,
-                selected = authorFilter,
-                onClick = onOpenProfile,
-                onLongClick = { onToggleAuthor(it.login) },
-            )
-            Spacer(Modifier.height(if (authorFilter.isEmpty()) 20.dp else 10.dp))
+    // Group the activity summary and its people rail into one calm surface, following
+    // Cofflon's grouped-card hierarchy without importing its UI toolkit or behavior.
+    item {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
+            tonalElevation = 1.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                QuarterHeadline(feed, windowChanged)
+                if (feed.contributors.isNotEmpty()) {
+                    ContributorRow(
+                        contributors = feed.contributors,
+                        selected = authorFilter,
+                        onClick = onOpenProfile,
+                        onLongClick = { onToggleAuthor(it.login) },
+                    )
+                }
+            }
         }
+        Spacer(Modifier.height(if (authorFilter.isEmpty()) 20.dp else 10.dp))
     }
 
     if (authorFilter.isNotEmpty()) {
@@ -799,7 +811,12 @@ private fun AuthorFilterBar(
     onClear: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = colors.surfaceVariant.copy(alpha = 0.24f),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+    ) {
+      Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 Icons.Rounded.FilterAlt,
@@ -834,6 +851,7 @@ private fun AuthorFilterBar(
                 )
             }
         }
+      }
     }
 }
 

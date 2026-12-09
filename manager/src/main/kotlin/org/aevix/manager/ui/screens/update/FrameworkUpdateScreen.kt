@@ -54,6 +54,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -309,17 +310,22 @@ private fun UpdateBar(
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    Column(
+    Box(
         modifier =
             Modifier.fillMaxWidth()
                 .background(colors.surfaceContainer)
-                // After the fill, before the padding: the container colour runs to the bottom edge
-                // of the window while the flash button stays clear of three-button navigation,
-                // which Scaffold leaves to its bottom slot rather than reserving itself.
+                // Keep the window inset background continuous; the action group floats above it.
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        when (flash) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = colors.surfaceContainerHigh,
+            tonalElevation = 1.dp,
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                when (flash) {
             is FlashStep.Downloading -> {
                 // The one step of a flash that comes with a way out. A release zip is tens of
                 // megabytes and the reader may be paying for them; more to the point, a download
@@ -489,8 +495,10 @@ private fun UpdateBar(
                         )
                     }
                 }
+            }
         }
     }
+}
 }
 
 @Composable

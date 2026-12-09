@@ -1,6 +1,9 @@
 package org.aevix.manager.ui.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -11,6 +14,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Forum
@@ -18,7 +24,6 @@ import androidx.compose.material.icons.rounded.RateReview
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -55,55 +60,61 @@ fun TakePartSection(
             color = MaterialTheme.colorScheme.primary,
         )
         Spacer(Modifier.height(10.dp))
-        // IntrinsicSize.Min, so the two doors in a row settle on the height of the taller one and
-        // each can then fill it. Without it a card is only as tall as its own label, and a language
-        // where one label wraps and its neighbour does not — "Relire une modification" beside
-        // "Discussions" — leaves a short card floating in a tall row.
-        //
-        // Deliberately not a fixed two lines: that would pay for the worst case in every language,
-        // and English, where all four fit on one line, would carry a blank line in each card. It
-        // also only postpones the problem to the first label that needs three.
-        Row(
-            modifier = Modifier.height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+
+        // Cofflon-inspired grouped surface: actions read as one destination group,
+        // while each cell remains independently accessible and clickable.
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f),
+            tonalElevation = 1.dp,
         ) {
-            Door(
-                Icons.Rounded.RateReview,
-                stringResource(R.string.home_review_prs),
-                Modifier.weight(1f).fillMaxHeight(),
-            ) {
-                onOpen(GitHubRepository.PULLS_URL)
+            Column(Modifier.padding(8.dp)) {
+                Row(
+                    modifier = Modifier.height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Door(
+                        Icons.Rounded.RateReview,
+                        stringResource(R.string.home_review_prs),
+                        Modifier.weight(1f).fillMaxHeight(),
+                    ) { onOpen(GitHubRepository.PULLS_URL) }
+                    Box(
+                        Modifier.width(1.dp).fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                    )
+                    Door(
+                        Icons.Rounded.Forum,
+                        stringResource(R.string.home_discussions),
+                        Modifier.weight(1f).fillMaxHeight(),
+                    ) { onOpen(GitHubRepository.DISCUSSIONS_URL) }
+                }
+                Box(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                )
+                Row(
+                    modifier = Modifier.height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Door(
+                        Icons.Rounded.Science,
+                        stringResource(R.string.home_test_canary),
+                        Modifier.weight(1f).fillMaxHeight(),
+                        onClick = onCanary,
+                    )
+                    Box(
+                        Modifier.width(1.dp).fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                    )
+                    Door(
+                        Icons.Rounded.BugReport,
+                        stringResource(R.string.home_open_issue),
+                        Modifier.weight(1f).fillMaxHeight(),
+                        onClick = onReport,
+                    )
+                }
             }
-            Door(
-                Icons.Rounded.Forum,
-                stringResource(R.string.home_discussions),
-                Modifier.weight(1f).fillMaxHeight(),
-            ) {
-                onOpen(GitHubRepository.DISCUSSIONS_URL)
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            // A screen rather than a link to the Actions page, which shows an anonymous visitor
-            // that a build exists and then refuses to hand it over. The screen lists the builds
-            // without a sign-in.
-            Door(
-                Icons.Rounded.Science,
-                stringResource(R.string.home_test_canary),
-                Modifier.weight(1f).fillMaxHeight(),
-                onClick = onCanary,
-            )
-            // Also a screen rather than a link. The maintainer's own first reply to a bug report
-            // is a checklist, and a screen can do most of it instead of describing it.
-            Door(
-                Icons.Rounded.BugReport,
-                stringResource(R.string.home_open_issue),
-                Modifier.weight(1f).fillMaxHeight(),
-                onClick = onReport,
-            )
         }
     }
 }
@@ -115,21 +126,23 @@ private fun Door(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    OutlinedCard(onClick = onClick, modifier = modifier) {
-        // fillMaxHeight so the content is centred in whatever height the row settled on, rather
-        // than sitting at the top of a card that was stretched to match its neighbour.
-        Row(
-            modifier = Modifier.fillMaxHeight().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(Modifier.width(10.dp))
-            Text(text = label, style = MaterialTheme.typography.labelLarge)
-        }
+    Row(
+        modifier = modifier
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }

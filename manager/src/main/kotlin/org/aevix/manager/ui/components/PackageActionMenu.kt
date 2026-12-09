@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Launch
@@ -43,6 +44,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
@@ -343,45 +345,51 @@ fun PackageActionSheet(
     ) {
 LocalizedOverlay {
 
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = colors.surfaceVariant.copy(alpha = 0.24f),
         ) {
-            AppIcon(applicationInfo = applicationInfo, contentDescription = null, size = 44.dp)
-            Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = appName,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = ScopeViewModel.displayPackageName(packageName),
-                    style = Mono,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            // Every sheet but the framework's carries at least three rows -- app info, force
-            // stop, and either uninstall or re-optimize -- so there is always an order to change.
-            // The framework's has one row and no use for this. Deliberately not `rows.size`: the
-            // list is filled below this point, so reading it here sees the previous composition.
-            if (!isSystemFramework) {
-                IconButton(onClick = { reordering = !reordering }) {
-                    Icon(
-                        if (reordering) Icons.Rounded.Check else Icons.Rounded.SwapVert,
-                        // The check means "finished", not "reorder", and a screen reader reads
-                        // only this. `panels_done` is the same word the navigation bar's own
-                        // reorder ends on, and is already translated.
-                        contentDescription =
-                            stringResource(
-                                if (reordering) UiR.string.panels_done
-                                else R.string.action_reorder
-                            ),
-                        tint = if (reordering) colors.primary else colors.onSurfaceVariant,
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppIcon(applicationInfo = applicationInfo, contentDescription = null, size = 44.dp)
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = appName,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    Text(
+                        text = ScopeViewModel.displayPackageName(packageName),
+                        style = Mono,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                // Every sheet but the framework's carries at least three rows -- app info, force
+                // stop, and either uninstall or re-optimize -- so there is always an order to change.
+                // The framework's has one row and no use for this. Deliberately not `rows.size`: the
+                // list is filled below this point, so reading it here sees the previous composition.
+                if (!isSystemFramework) {
+                    IconButton(onClick = { reordering = !reordering }) {
+                        Icon(
+                            if (reordering) Icons.Rounded.Check else Icons.Rounded.SwapVert,
+                            // The check means "finished", not "reorder", and a screen reader reads
+                            // only this. `panels_done` is the same word the navigation bar's own
+                            // reorder ends on, and is already translated.
+                            contentDescription =
+                                stringResource(
+                                    if (reordering) UiR.string.panels_done
+                                    else R.string.action_reorder
+                                ),
+                            tint = if (reordering) colors.primary else colors.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }

@@ -228,9 +228,23 @@ fun SystemStatusScreen(
                     Spacer(Modifier.height(4.dp))
                 }
             }
-            sections.forEach { (heading, items) ->
-                item(key = "h:$heading") { SectionHeading(heading) }
-                items(items, key = { it.label }) { row -> InfoRow(row) }
+            sections.forEach { (heading, rows) ->
+                item(key = "section:$heading") {
+                    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            SectionHeading(heading)
+                            rows.forEachIndexed { index, row ->
+                                InfoRow(row)
+                                if (index != rows.lastIndex) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                item(key = "section-gap:$heading") { Spacer(Modifier.height(10.dp)) }
             }
 
             // Framework behaviour, set from the screen that reports on the framework.
