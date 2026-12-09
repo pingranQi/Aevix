@@ -13,7 +13,7 @@ m3 = "1.5.0"
 nav3 = "1.2.2"
 navigationevent = "1.2.0"
 # Governs every androidx.compose.* artifact below; none of them pin a version.
-compose-bom = "2026.11.01"
+compose-bom = "2026.12.00"
 
 [plugins]
 agp-lib = { id = "com.android.library", version.ref = "agp" }
