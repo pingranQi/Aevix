@@ -179,11 +179,14 @@ jobs:
           echo "0dc2e9a6860f06bf10bd8fadc03e35d9eeb4df46e33763a7e480e987758f385c  $archive" | sha256sum --check
           tar -xzf "$archive" -C "$RUNNER_TEMP"
           test -x "$install_root/bin/cmake"
-          printf 'cmake.dir=%s\\n' "$install_root" >> local.properties
+          printf 'cmake.dir=%s\n' "$install_root" >> local.properties
           echo "$install_root/bin" >> "$GITHUB_PATH"
           echo "CMAKE_HOME=$install_root" >> "$GITHUB_ENV"
+          actual_version="$("$install_root/bin/cmake" --version | sed -n '1s/^cmake version //p')"
+          test "$actual_version" = "$version"
+          actual_cmake_dir="$(sed -n 's/^cmake.dir=//p' local.properties | tail -n 1)"
+          test "$actual_cmake_dir" = "$install_root"
           "$install_root/bin/cmake" --version
-          grep -F "cmake.dir=$install_root" local.properties
 
       - name: Test daemon and module runtime regressions
         run: ./gradlew :daemon:testDebugUnitTest :xposed:testDebugUnitTest --no-daemon --console=plain
