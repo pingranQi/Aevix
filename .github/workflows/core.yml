@@ -162,12 +162,8 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Install Android API 37.1 platform
-        run: sdkmanager "platforms;android-37.1"
-
-      - name: Remove Android's cmake
-        shell: bash
-        run: rm -rf $ANDROID_HOME/cmake
+      - name: Install Android API 37.1 platform and CMake
+        run: sdkmanager "platforms;android-37.1" "cmake;3.31.12"
 
       - name: Test daemon and module runtime regressions
         run: ./gradlew :daemon:testDebugUnitTest :xposed:testDebugUnitTest --no-daemon --console=plain
