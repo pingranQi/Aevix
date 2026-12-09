@@ -1,19 +1,19 @@
 [versions]
-agp = "9.5.1"
+agp = "9.5.3"
 kotlin = "2.5.0"
 okhttp = "5.5.1"
 ktfmt = "0.28.0"
 xz = "1.12"
 coroutines = "1.11.0"
 lifecycle = "2.11.1"
-coil = "3.6.3"
-# Material 3 Expressive 1.5.0 is stable. Keep the explicit pin aligned with
-# the Compose BOM and re-check its minimum Compose UI/Foundation versions on bumps.
+coil = "3.7.0"
+# Material 3 Expressive 1.5.0 is stable. It is pinned explicitly so its
+# component version is visible; verify it against the BOM's Compose baseline on bumps.
 m3 = "1.5.0"
 nav3 = "1.2.2"
 navigationevent = "1.2.0"
 # Governs every androidx.compose.* artifact below; none of them pin a version.
-compose-bom = "2026.11.01"
+compose-bom = "2026.12.00"
 
 [plugins]
 agp-lib = { id = "com.android.library", version.ref = "agp" }
@@ -37,8 +37,8 @@ androidx-core-splashscreen = { group = "androidx.core", name = "core-splashscree
 # Needed to make the in-app browser honour the app's own light/dark choice.
 androidx-webkit = { group = "androidx.webkit", name = "webkit", version = "1.18.0" }
 
-# Compose. The BOM governs every artifact here — do not pin these individually,
-# or BOM alignment is silently defeated.
+# Compose artifacts without an explicit version are managed by the BOM.
+# Material 3 is pinned separately above; keep the remaining aliases versionless.
 androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "compose-bom" }
 androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
 androidx-compose-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }

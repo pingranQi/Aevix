@@ -3,8 +3,8 @@ plugins {
     // Kotlin itself comes from AGP 9's built-in support — applying
     // org.jetbrains.kotlin.android is an error since AGP 9.0. Its *version* is taken from
     // the Kotlin plugin on the buildscript classpath, which the root build pins to the
-    // catalog's version (declared there with `apply false`). That matters here: Coil 3.5
-    // ships class metadata an older compiler refuses to read.
+    // catalog's version (declared there with `apply false`). That matters here: Coil 3.7
+    // is built with Kotlin 2.5 and its class metadata requires the matching compiler.
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ktfmt)
