@@ -288,18 +288,16 @@ subprojects {
                 buildStagingDirectory = layout.buildDirectory.get().asFile
             }
 
-            // CMake 3.28 and later scan for C++ modules by default from C++20 on, and for the
-            // standard library that scan runs clang-scan-deps against the *host's* libstdc++
-            // sources -- /usr/include/c++/15/bits/std.cc on the runner -- while the compiler is
-            // pointed at the NDK sysroot, which has no such file. Nothing in this tree imports a
-            // module, so the scan finds nothing and only ever costs a failure.
+            // CMake 3.28+ scans C++20 sources by default. CMake 4.5 also makes import-std
+            // available during those scans; on this Linux runner it discovers GCC 15's host
+            // libstdc++ module (/usr/include/c++/15/bits/std.cc), which is incompatible with the
+            // Android NDK sysroot. Ordinary sources in this tree do not use C++ modules. LSPlant
+            // does use a CXX_MODULES file set, so its module scanning must remain enabled while
+            // CMake's host standard-library module import is disabled in the project hook.
             //
-            // Set as a cache variable rather than a plain `set()` in each CMakeLists: the
-            // subdirectory that broke was `external/lsplant/lsplant/src/main/jni`, which is three
-            // `add_subdirectory` calls below `external/`, and a plain variable only reaches as far
-            // as the directory tree it was set in. `-D` is global.
-            // Pass this as a Gradle CMake argument as well as setting it in the CMake roots:
-            // nested projects such as LSPlant call project() and can re-seed the cache option.
+            // Keep the scan opt-out global because the failing target is nested three
+            // add_subdirectory levels below external/. CMake module file sets are still scanned
+            // even when this default is OFF.
             defaultConfig.externalNativeBuild.cmake {
                 arguments.add("-DCMAKE_CXX_SCAN_FOR_MODULES=OFF")
                 // AGP otherwise selects the NDK-bundled Ninja 1.10.2, which cannot generate
