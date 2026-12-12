@@ -3,7 +3,7 @@ name: Core
 on:
   workflow_dispatch:
   push:
-    branches: [ master, port/vector-966-1013, ui/cofflon-inspired, maintenance/dependency-refresh-2026-12 ]
+    branches: [ master, port/vector-966-1013, ui/cofflon-inspired, maintenance/dependency-refresh-2026-12, maintenance/full-dependency-refresh-2026-12 ]
     tags: [ v* ]
   pull_request:
   merge_group:
@@ -270,7 +270,7 @@ jobs:
         run: |
           set -euo pipefail
           # `%s` arguments, never the format string, so a `%` anywhere in the changelog is literal.
-          notes=$(printf '# 🎉 Aevix %s 🎉\n\n%s\n' "${TAG#v}" "$(cat zygisk/changelog.md)")
+          notes=$(printf '# 🎉 Aevix %s 🎉\\n\\n%s\\n' "${TAG#v}" "$(cat zygisk/changelog.md)")
 
           # Recreated rather than edited so a re-run replaces the assets instead of appending a
           # second copy. No `--cleanup-tag`: the release is rebuilt, the pushed release tag is kept.
@@ -312,7 +312,7 @@ jobs:
           notes=$(cat <<EOF
           **${subject}**
 
-          Built from [\`${short}\`](${COMMIT_URL}) by [run ${{ github.run_id }}](${RUN_URL}).
+          Built from [\\`${short}\\`](${COMMIT_URL}) by [run ${{ github.run_id }}](${RUN_URL}).
 
           This is a canary: the current state of \`master\`, tested by CI and nothing else. It is
           published here rather than left as a workflow artifact so that it can be downloaded
