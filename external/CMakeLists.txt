@@ -67,9 +67,9 @@ add_subdirectory(yukiplt)
 add_subdirectory(dobby)
 add_subdirectory(fmt)
 
-# LSPlant calls project() before creating its targets. CMake can reinitialize
-# CXX_MODULE_STD during that call, so install a project hook that reapplies the
-# opt-out after toolchain initialization and before LSPlant creates targets.
+# LSPlant calls project() before creating its targets. CMake may rediscover the
+# host standard-library module metadata during that call, so install a project
+# hook that disables import-std after toolchain initialization and before targets.
 if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.30")
 	if(CMAKE_VERSION VERSION_LESS "4.5")
 		set(CMAKE_CXX_MODULE_STD OFF)
