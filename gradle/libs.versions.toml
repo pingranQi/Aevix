@@ -2,7 +2,7 @@
 agp = "9.5.3"
 kotlin = "2.5.0"
 okhttp = "5.5.1"
-ktfmt = "0.28.0"
+ktfmt = "0.29.0"
 xz = "1.12"
 coroutines = "1.11.0"
 lifecycle = "2.11.1"
