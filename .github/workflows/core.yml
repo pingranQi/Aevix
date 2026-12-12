@@ -165,9 +165,8 @@ jobs:
       - name: Install Android API 37.1 platform
         run: sdkmanager "platforms;android-37.1"
 
-      # AGP requires an exact CMake version. The runner image currently ships
-      # CMake is installed from Kitware and verified against the release checksum.
-      # Install the official Kitware binary and point AGP at it explicitly.
+      # AGP uses the exact CMake version pinned in the root build. Install the official
+      # Kitware binary and verify its release checksum before pointing AGP at it.
       - name: Install pinned CMake 4.5.1
         shell: bash
         run: |
