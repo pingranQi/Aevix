@@ -13,4 +13,6 @@ assert "InlineHookBackendKind::kDobby" in source
 assert "InlineHookUnhookResult::kFailed" in source
 assert "InlineHookRegistry<void *>::Record" in source
 assert "g_inline_hook_registry.InstallHook" in source
-assert "No recorded inline hook backend" in source
+# The legacy v3 path is intentionally LIFO; keep the current diagnostic contract in sync.
+assert "No recorded inline hook for" in source
+assert "v3 LIFO unhook refused" in source
