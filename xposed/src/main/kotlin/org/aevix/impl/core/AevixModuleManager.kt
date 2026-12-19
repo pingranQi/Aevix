@@ -13,6 +13,7 @@ import io.github.libxposed.service.IXposedService
 import java.io.File
 import java.lang.ref.WeakReference
 import java.lang.reflect.Constructor
+import java.lang.reflect.InvocationTargetException
 import java.util.concurrent.ConcurrentHashMap
 import org.aevix.ipc.HotReloadOutcome
 import org.aevix.ipc.IAevixDaemon
@@ -32,6 +33,7 @@ object AevixModuleManager {
 
     private const val TAG = "AevixModuleManager"
     private const val UID_PER_USER_RANGE = 100_000
+    private const val NOT_ATTACHED = "Framework not attached"
 
     // Entries are weak on purpose: activeModules owns the only strong reference, and detach()
     // removes it. A reload holds a local strong list for the cycle instead.
@@ -172,7 +174,9 @@ object AevixModuleManager {
                     }
                     entries.add(instance)
                 } catch (t: Throwable) {
-                    Log.e(TAG, "Failed to instantiate class ${constructor.declaringClass.name}", t)
+                    val className = constructor.declaringClass.name
+                    Log.e(TAG, "Failed to instantiate class $className", t)
+                    Log.e(TAG, describeInstantiationFailure(className, t))
                 }
             }
 
@@ -263,22 +267,39 @@ object AevixModuleManager {
                 )
 
             val constructors = mutableListOf<Constructor<*>>()
+            val unusable = mutableListOf<String>()
             for (className in module.code.moduleClassNames) {
-                try {
-                    val entryClass = moduleClassLoader.loadClass(className)
-                    Log.v(TAG, "Resolving entry $entryClass")
-                    if (!XposedModule::class.java.isAssignableFrom(entryClass)) {
-                        Log.e(TAG, "Class does not extend XposedModule: $className")
+                val entryClass =
+                    try {
+                        moduleClassLoader.loadClass(className)
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "Failed to load entry class $className", t)
+                        unusable += "$className could not be loaded: ${describe(t)}"
                         continue
                     }
+                Log.v(TAG, "Resolving entry $entryClass")
+                if (!XposedModule::class.java.isAssignableFrom(entryClass)) {
+                    Log.e(TAG, "Class does not extend XposedModule: $className")
+                    unusable += "$className does not extend XposedModule"
+                    continue
+                }
+                try {
                     constructors += entryClass.getDeclaredConstructor()
-                } catch (t: Throwable) {
-                    Log.e(TAG, "Failed to stage entry class $className", t)
+                } catch (e: NoSuchMethodException) {
+                    Log.e(TAG, "Entry class $className has no no-argument constructor", e)
+                    val signatures = entryClass.declaredConstructors.joinToString(", ", "(", ")") {
+                        constructor -> constructor.parameterTypes.joinToString(", ") { it.name }
+                    }
+                    unusable += "$className has no no-argument constructor; declared: $signatures"
                 }
             }
 
             if (constructors.isEmpty()) {
-                Log.e(TAG, "No entry class could be staged for ${module.packageName}")
+                Log.e(
+                    TAG,
+                    "No entry class could be staged for ${module.packageName}: " +
+                        unusable.joinToString("; "),
+                )
                 return null
             }
 
@@ -478,6 +499,22 @@ object AevixModuleManager {
             loader = loader.parent
         }
         return false
+    }
+
+    private fun describeInstantiationFailure(className: String, throwable: Throwable): String {
+        var current: Throwable? = throwable
+        while (current != null) {
+            val message = (current as? IllegalStateException)?.message
+            if (message != null && message.contains(NOT_ATTACHED)) {
+                return "$className accesses the framework in its constructor before attachFramework; " +
+                    "move module initialization to onModuleLoaded"
+            }
+            val cause = current.cause
+            current = if (cause === current) null else cause
+        }
+        val cause =
+            if (throwable is InvocationTargetException) throwable.targetException else throwable
+        return "$className constructor failed: ${describe(cause)}"
     }
 
     private fun outcome(
