@@ -68,6 +68,9 @@ jobs:
           python3 native/tests/test_inline_hook_backend_contract.py
           python3 native/tests/test_art_invalidation_rollback.py
 
+      - name: Test ShadowHook build contract
+        run: python3 native/tests/test_shadowhook_build_contract.py
+
       - name: Test YukiPLT PLT hook contract
         run: python3 native/tests/test_plt_hook_contract.py
 
