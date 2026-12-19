@@ -218,6 +218,13 @@ jobs:
           unzip zygisk/release/Aevix-*-Release.zip -d Aevix-Release
           unzip zygisk/release/Aevix-*-Debug.zip -d Aevix-Debug
 
+      - name: Verify packaged arm64 ELF 16 KiB alignment
+        run: |
+          set -euo pipefail
+          readelf="$(find "$ANDROID_HOME/ndk" -type f -path '*/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf' -print -quit)"
+          test -n "$readelf" && test -x "$readelf"
+          python3 native/tests/check_android_elf_alignment.py --readelf "$readelf" Aevix-Release Aevix-Debug
+
       - name: Upload zygisk release
         uses: actions/upload-artifact@v7
         with:
