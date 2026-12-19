@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <utils/hook_helper.hpp>
 
 #include "core/inline_hook_registry.h"
@@ -18,89 +19,32 @@
 
 /**
  * @file native_api.h
- * @brief Manages the native module ecosystem and provides a stable API for them.
- *
- * This component is responsible for hooking the dynamic library loader (`dlopen`) to
- * detect when registered native modules are loaded.
- * It then provides these modules with a set of function pointers for
- * interacting with the Aevix core, primarily for creating native hooks.
+ * @brief Stable native-module API and inline-hook backend dispatch.
  */
 
-// NOTE: The following type definitions form a public ABI for native modules.
-// Do not change them without careful consideration for backward compatibility.
-
-/*
- * =========================================================================================
- *  Aevix Native API Interface
- * =========================================================================================
- *
- * This following function types and data structures allow a native library (your module) to
- * interface with the Aevix framework.
- * The core idea is that Aevix provides a set of powerful tools (like function hooking),
- * and your module consumes these tools through a well-defined entry point.
- *
- * The interaction flow is as follows:
- *
- *   1. Aevix intercepts the loading of your native library (e.g., libnative.so).
- *   2. Aevix looks for and calls the `native_init` function within your library.
- *   3. Aevix passes a `NativeAPIEntries` struct to your `native_init`,
- *      which contains function pointers to Aevix's configured inline-hook backend
- *      and matching unhook implementation (ShadowHook or Dobby).
- *   4. Your `native_init` function saves these function pointers for later use
- *      and returns a callback function (`NativeOnModuleLoaded`).
- *   5. Aevix will then invoke your returned callback every time
- *      a new native library is loaded into the target process,
- *      allowing you to perform "late" hooks on specific libraries.
- *
- *
- * Initialization Flow
- *
- *   Aevix Framework                    Your Native Module (e.g., libnative.so)
- *   -----------------                    -------------------------------------
- *
- *        |                                            |
- * [ Intercepts dlopen("libnative.so") ]               |
- *        |                                            |
- *        |----------> [ Finds & Calls native_init() ] |
- *        |                                            |
- *   [ Passes NativeAPIEntries* ]  ---> [ Stores function pointers ]
- *   (Contains hook/unhook funcs)                      |
- *        |                                            |
- *        |                                            |
- *        |             <-----------[ Returns `NativeOnModuleLoaded` callback ]
- *        |                                            |
- *        |                                            |
- *   [ Stores your callback ]                          |
- *        |                                            |
- *
- */
-
-// Function pointer type for a native hooking implementation.
+// Existing v3 function types are retained for binary compatibility.
 using HookFunType = int (*)(void *func, void *replace, void **backup);
-
-// Function pointer type for a native unhooking implementation.
 using UnhookFunType = int (*)(void *func);
-
-// Callback function pointer that modules receive, invoked when any library is loaded.
 using NativeOnModuleLoaded = void (*)(const char *name, void *handle);
-
-// PLT/GOT hook API. image is an already-loaded soname, basename or exact path.
-using HookPltFunType = int (*)(const char *image, const char *symbol, void *replace, void **backup, void **out_handle);
+using HookPltFunType = int (*)(const char *image, const char *symbol, void *replace,
+                               void **backup, void **out_handle);
 using UnhookPltFunType = int (*)(void **handle);
 
-/**
- * @struct NativeAPIEntries
- * @brief A struct containing function pointers exposed to native modules.
- */
-struct NativeAPIEntries {
-    uint32_t version;          // The version of this API struct.
-    HookFunType hookFunc;      // Pointer to the function for inline  hooking.
-    UnhookFunType unhookFunc;  // Pointer to the function for inline unhooking.
-    HookPltFunType hookPltFunc;  // Pointer to the function for PLT/GOT hooking.
-    UnhookPltFunType unhookPltFunc;  // Pointer to the function for PLT/GOT unhooking.
-};
+// v4 token API: every successful installation returns an owner-specific opaque token.
+using HookWithTokenFunType = int (*)(void *func, void *replace, void **backup,
+                                     uint64_t *out_token);
+using UnhookWithTokenFunType = int (*)(uint64_t token);
 
-// NOTE: Module developers should not include the following INTERNAL definitions.
+struct NativeAPIEntries {
+    uint32_t version;
+    HookFunType hookFunc;
+    UnhookFunType unhookFunc;
+    HookPltFunType hookPltFunc;
+    UnhookPltFunType unhookPltFunc;
+    // Appended in v4. Existing v3 consumers keep the same field offsets and prefix layout.
+    HookWithTokenFunType hookWithTokenFunc;
+    UnhookWithTokenFunType unhookWithTokenFunc;
+};
 
 namespace vector::native {
 
@@ -108,6 +52,7 @@ inline constexpr int kInlineHookBackendDobby = 0;
 inline constexpr int kInlineHookBackendShadowHook = 1;
 
 inline std::atomic<int> g_inline_hook_backend{kInlineHookBackendDobby};
+inline InlineHookRegistry<void *> g_inline_hook_registry;
 
 inline void SetInlineHookBackend(int backend) {
 #if defined(__aarch64__) || defined(__arm__)
@@ -125,7 +70,6 @@ inline void SetInlineHookBackend(int backend) {
 #if defined(__aarch64__) || defined(__arm__)
 inline std::once_flag g_shadowhook_init_once;
 inline int g_shadowhook_init_result = -1;
-inline InlineHookRegistry<void *> g_inline_hook_registry;
 
 inline bool ShadowHookInit() {
     std::call_once(g_shadowhook_init_once, [] {
@@ -155,82 +99,96 @@ inline void LogInlineHook(int backend, void *address, bool installing) {
     }
 }
 
-// The entry point function that native modules must export (`native_init`).
 using NativeInit = NativeOnModuleLoaded (*)(const NativeAPIEntries *entries);
 
-/** Installs the hooks required for the native API to function. */
 bool InstallNativeAPI(const lsplant::HookHandler &handler);
-
-/** Registers a native library by its filename for module initialization. */
 void RegisterNativeLib(const std::string &library_name);
 
-/** A wrapper around the configured inline hook backend. */
-inline int HookInline(void *original, void *replace, void **backup) {
+inline int HookInlineWithToken(void *original, void *replace, void **backup,
+                               InlineHookToken *out_token) {
 #if defined(__aarch64__) || defined(__arm__)
     if (g_inline_hook_backend.load(std::memory_order_relaxed) == kInlineHookBackendShadowHook) {
         if (ShadowHookInit()) {
-            // MULTI mode requires a persistent orig_addr slot. Do not silently switch to Dobby
-            // when ShadowHook rejects a hook: that can stack a second backend on one entry point.
+            // ShadowHook MULTI requires a persistent orig_addr output slot for every install.
             if (backup == nullptr) {
                 LOGE("ShadowHook MULTI mode requires a non-null backup slot for %p", original);
                 return -1;
             }
             LogInlineHook(kInlineHookBackendShadowHook, original, true);
-            const int status = g_inline_hook_registry.InstallHook(
+            const int status = g_inline_hook_registry.InstallHookWithToken(
                 reinterpret_cast<uintptr_t>(original), InlineHookBackendKind::kShadowHook, [&] {
                     void *stub = shadowhook_hook_func_addr(original, replace, backup);
                     return std::make_pair(stub == nullptr ? -1 : 0, stub);
-                });
+                }, out_token);
             if (status != 0) {
-                LOGE("ShadowHook failed for %p: %s", original, shadowhook_to_errmsg(shadowhook_get_errno()));
+                LOGE("ShadowHook failed for %p: %s", original,
+                     shadowhook_to_errmsg(shadowhook_get_errno()));
             }
             return status;
         }
-        // Initialization failure is the only ShadowHook path that may fall back to Dobby.
+        // Only initialization failure may fall back to Dobby.
         LOGW("ShadowHook initialization unavailable; using Dobby for %p", original);
     }
 #endif
+
     LogInlineHook(kInlineHookBackendDobby, original, true);
-#if defined(__aarch64__) || defined(__arm__)
-    return g_inline_hook_registry.InstallHook(
+    return g_inline_hook_registry.InstallHookWithToken(
         reinterpret_cast<uintptr_t>(original), InlineHookBackendKind::kDobby, [&] {
             const int status = DobbyHook(original, reinterpret_cast<dobby_dummy_func_t>(replace),
                                          reinterpret_cast<dobby_dummy_func_t *>(backup));
             return std::make_pair(status, static_cast<void *>(nullptr));
-        });
-#else
-    return DobbyHook(original, reinterpret_cast<dobby_dummy_func_t>(replace),
-                     reinterpret_cast<dobby_dummy_func_t *>(backup));
-#endif
+        }, out_token);
 }
 
-/** A wrapper around the configured inline hook backend. */
-inline int UnhookInline(void *original) {
+inline int HookInline(void *original, void *replace, void **backup) {
+    // v3 compatibility: registry still assigns an internal token; v3 unhook consumes global LIFO.
+    return HookInlineWithToken(original, replace, backup, nullptr);
+}
+
+inline int UnhookRecord(const InlineHookRegistry<void *>::Record &record) {
+    void *original = reinterpret_cast<void *>(record.target);
+    if (record.backend == InlineHookBackendKind::kShadowHook) {
 #if defined(__aarch64__) || defined(__arm__)
-    const uintptr_t target = reinterpret_cast<uintptr_t>(original);
-    const auto result = g_inline_hook_registry.UnhookLast(
-        target, [original](const InlineHookRegistry<void *>::Record &record) {
-            if (record.backend == InlineHookBackendKind::kShadowHook) {
-                if (shadowhook_unhook(record.stub) == 0) {
-                    LogInlineHook(kInlineHookBackendShadowHook, original, false);
-                    return true;
-                }
-                LOGE("ShadowHook unhook failed for %p: %s",
-                     original, shadowhook_to_errmsg(shadowhook_get_errno()));
-                return false;
-            }
-            LogInlineHook(kInlineHookBackendDobby, original, false);
-            const int status = DobbyDestroy(original);
-            if (status != 0) LOGE("Dobby unhook failed for %p: %d", original, status);
-            return status == 0;
+        if (shadowhook_unhook(record.stub) == 0) {
+            LogInlineHook(kInlineHookBackendShadowHook, original, false);
+            return 0;
+        }
+        LOGE("ShadowHook unhook failed for %p: %s", original,
+             shadowhook_to_errmsg(shadowhook_get_errno()));
+        return -1;
+#else
+        LOGE("ShadowHook record encountered on an ABI without ShadowHook support");
+        return -1;
+#endif
+    }
+
+    LogInlineHook(kInlineHookBackendDobby, original, false);
+    const int status = DobbyDestroy(original);
+    if (status != 0) LOGE("Dobby unhook failed for %p: %d", original, status);
+    return status;
+}
+
+inline int UnhookInlineToken(InlineHookToken token) {
+    const auto result = g_inline_hook_registry.UnhookToken(
+        token, [](const InlineHookRegistry<void *>::Record &record) {
+            return UnhookRecord(record) == 0;
         });
     if (result == InlineHookUnhookResult::kRemoved) return 0;
     if (result == InlineHookUnhookResult::kFailed) return -1;
-    LOGE("No recorded inline hook backend for %p; refusing an ambiguous Dobby unhook", original);
+    LOGE("Unknown or already-consumed inline hook token: {}", token);
     return -1;
-#else
-    LogInlineHook(kInlineHookBackendDobby, original, false);
-    return DobbyDestroy(original);
-#endif
 }
+
+inline int UnhookInline(void *original) {
+    const auto result = g_inline_hook_registry.UnhookLast(
+        reinterpret_cast<uintptr_t>(original),
+        [](const InlineHookRegistry<void *>::Record &record) {
+            return UnhookRecord(record) == 0;
+        });
+    if (result == InlineHookUnhookResult::kRemoved) return 0;
+    if (result == InlineHookUnhookResult::kFailed) return -1;
+    LOGE("No recorded inline hook for %p; v3 LIFO unhook refused", original);
+    return -1;
+}
+
 }  // namespace vector::native
