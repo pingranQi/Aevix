@@ -1,9 +1,9 @@
 #include "core/inline_hook_registry.h"
 
-#include <cassert>
+#include <cassert>\n#include <atomic>
 #include <cstdint>
 #include <vector>
-#include <utility>
+#include <utility>\n#include <thread>
 
 using namespace vector::native;
 
@@ -67,5 +67,43 @@ int main() {
            }) == 0);
     assert(registry.UnhookLast(target, remove_backend) == InlineHookUnhookResult::kNotFound);
     assert(registry.UnhookLast(0x2000, remove_backend) == InlineHookUnhookResult::kRemoved);
+
+    // Stress install/unhook serialization on one target, matching ShadowHook MULTI usage.
+    // Every successful install must be paired with exactly one backend-matched removal.
+    constexpr int kThreadCount = 8;
+    constexpr int kIterations = 256;
+    std::atomic<int> next_stub{1};
+    std::atomic<int> installed{0};
+    std::atomic<int> removed_count{0};
+    std::atomic<int> mismatched_backend{0};
+    std::vector<std::thread> workers;
+    workers.reserve(kThreadCount);
+    for (int thread_index = 0; thread_index < kThreadCount; ++thread_index) {
+        workers.emplace_back([&] {
+            for (int iteration = 0; iteration < kIterations; ++iteration) {
+                const int stub = next_stub.fetch_add(1, std::memory_order_relaxed);
+                const int status = registry.InstallHook(
+                    target, InlineHookBackendKind::kShadowHook,
+                    [stub] { return std::make_pair(0, stub); });
+                assert(status == 0);
+                installed.fetch_add(1, std::memory_order_relaxed);
+                const auto result = registry.UnhookLast(
+                    target, [&](const InlineHookRegistry<int>::Record &record) {
+                        if (record.backend != InlineHookBackendKind::kShadowHook) {
+                            mismatched_backend.fetch_add(1, std::memory_order_relaxed);
+                            return false;
+                        }
+                        removed_count.fetch_add(1, std::memory_order_relaxed);
+                        return true;
+                    });
+                assert(result == InlineHookUnhookResult::kRemoved);
+            }
+        });
+    }
+    for (auto &worker : workers) worker.join();
+    assert(installed.load(std::memory_order_relaxed) == kThreadCount * kIterations);
+    assert(removed_count.load(std::memory_order_relaxed) == kThreadCount * kIterations);
+    assert(mismatched_backend.load(std::memory_order_relaxed) == 0);
+    assert(registry.UnhookLast(target, remove_backend) == InlineHookUnhookResult::kNotFound);
     return 0;
 }
