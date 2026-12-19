@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <utils/hook_helper.hpp>
@@ -164,8 +165,43 @@ bool InstallNativeAPI(const lsplant::HookHandler &handler);
 /** Registers a native library by its filename for module initialization. */
 void RegisterNativeLib(const std::string &library_name);
 
+/**
+ * Resolve the ARM64 two-instruction veneer used by some OEM libart hotpatchers.
+ *
+ * Pattern: ldr x16/x17, #8; br x16/x17; .quad real_target
+ * Read the literal with memcpy to avoid alignment/aliasing assumptions.
+ */
+#if defined(__aarch64__)
+inline void *ResolveOEMVeneer(void *target) {
+    if (target == nullptr) return nullptr;
+
+    uint32_t instructions[2]{};
+    std::memcpy(instructions, target, sizeof(instructions));
+
+    uintptr_t real_address = 0;
+    if (instructions[0] == 0x58000051 && instructions[1] == 0xd61f0220) {
+        std::memcpy(&real_address, static_cast<const uint8_t *>(target) + 8,
+                    sizeof(real_address));
+        LOGW("OEM veneer (x17) detected at {}, resolving to {}", target,
+             reinterpret_cast<void *>(real_address));
+    } else if (instructions[0] == 0x58000050 && instructions[1] == 0xd61f0200) {
+        std::memcpy(&real_address, static_cast<const uint8_t *>(target) + 8,
+                    sizeof(real_address));
+        LOGW("OEM veneer (x16) detected at {}, resolving to {}", target,
+             reinterpret_cast<void *>(real_address));
+    } else {
+        return target;
+    }
+
+    return real_address != 0 ? reinterpret_cast<void *>(real_address) : target;
+}
+#else
+inline void *ResolveOEMVeneer(void *target) { return target; }
+#endif
+
 /** A wrapper around the configured inline hook backend. */
 inline int HookInline(void *original, void *replace, void **backup) {
+    original = ResolveOEMVeneer(original);
 #if defined(__aarch64__) || defined(__arm__)
     if (g_inline_hook_backend.load(std::memory_order_relaxed) == kInlineHookBackendShadowHook) {
         if (ShadowHookInit()) {
@@ -206,6 +242,7 @@ inline int HookInline(void *original, void *replace, void **backup) {
 
 /** A wrapper around the configured inline hook backend. */
 inline int UnhookInline(void *original) {
+    original = ResolveOEMVeneer(original);
 #if defined(__aarch64__) || defined(__arm__)
     const uintptr_t target = reinterpret_cast<uintptr_t>(original);
     const auto result = g_inline_hook_registry.UnhookLast(

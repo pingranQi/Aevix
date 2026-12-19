@@ -381,6 +381,30 @@ object AevixService : IAevixDaemon.Stub() {
             ConfigCache.requestCacheUpdate()
           }
 
+          // A newly installed target is added only to modules that opted in for this user.
+          // Replacements are excluded: updating an existing package must not rewrite scope.
+          if (action == Intent.ACTION_PACKAGE_ADDED &&
+              !intent.getBooleanExtra(Intent.EXTRA_REPLACING, false) &&
+              moduleName != null) {
+            ModuleDatabase.modulesIncludingNewApps(userId).forEach { modulePackage ->
+              val scope = ModuleDatabase.getModuleScope(modulePackage) ?: mutableListOf()
+              val alreadyIncluded =
+                  scope.any { it.packageName == moduleName && it.userId == userId }
+              if (!alreadyIncluded) {
+                scope.add(
+                    ScopeEntry().apply {
+                      packageName = moduleName
+                      this.userId = userId
+                    })
+                if (!ModuleDatabase.setModuleScope(modulePackage, scope)) {
+                  Log.e(TAG, "Failed to auto-include $moduleName for $modulePackage (user $userId)")
+                } else {
+                  Log.i(TAG, "Auto-included $moduleName for $modulePackage (user $userId)")
+                }
+              }
+            }
+          }
+
           if (action == Intent.ACTION_PACKAGE_ADDED &&
               !intent.getBooleanExtra(Intent.EXTRA_REPLACING, false) &&
               moduleName != null) {
