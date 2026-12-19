@@ -1,9 +1,11 @@
 #include "core/inline_hook_registry.h"
 
-#include <cassert>\n#include <atomic>
+#include <cassert>
+#include <atomic>
 #include <cstdint>
 #include <vector>
-#include <utility>\n#include <thread>
+#include <utility>
+#include <thread>
 
 using namespace vector::native;
 
