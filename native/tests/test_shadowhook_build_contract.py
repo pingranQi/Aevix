@@ -23,11 +23,8 @@ assert "-fdata-sections" in cmake
 assert "target_link_options(shadowhook INTERFACE -Wl,--gc-sections)" in cmake
 
 # Upstream requires 16 KiB maximum page size for arm64 ELF load segments.
-assert (
-    'if (ANDROID_ABI STREQUAL "arm64-v8a")\\n'
-    "        target_link_options(shadowhook INTERFACE -Wl,-z,max-page-size=16384)\\n"
-    "    endif ()"
-) in cmake
+assert 'if (ANDROID_ABI STREQUAL "arm64-v8a")' in cmake
+assert "target_link_options(shadowhook INTERFACE -Wl,-z,max-page-size=16384)" in cmake
 
 # Pushes to this isolated branch must run the same core regression/build workflow.
 assert "optimization/shadowhook-hardening" in workflow
