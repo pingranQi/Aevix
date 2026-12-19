@@ -9,12 +9,12 @@ external = Path("external/CMakeLists.txt").read_text()
 native_cmake = Path("native/CMakeLists.txt").read_text()
 readme = Path("native/README.md").read_text()
 
-# Native API v3 is append-only: existing inline entry-point offsets stay unchanged.
+# Native API v4 is append-only: existing v3 inline and PLT entry-point offsets stay unchanged.
 assert "using HookPltFunType" in header
 assert "using UnhookPltFunType" in header
 assert header.index("HookFunType hookFunc") < header.index("HookPltFunType hookPltFunc")
 assert header.index("UnhookFunType unhookFunc") < header.index("UnhookPltFunType unhookPltFunc")
-assert ".version = 3" in source
+assert ".version = 4" in source
 
 # PLT hooks use YukiPLT C ABI and retain indeterminate recovery handles.
 assert "#include <yukiplt.h>" in source
