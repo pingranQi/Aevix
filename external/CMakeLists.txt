@@ -51,12 +51,26 @@ if (ANDROID_ABI STREQUAL "arm64-v8a" OR ANDROID_ABI STREQUAL "armeabi-v7a")
         ${SHADOWHOOK_SRC}/third_party/bsd
         ${SHADOWHOOK_SRC}/third_party/lss
     )
+    # Match the upstream ShadowHook build contract while keeping it static in Aevix.
+    # The final shared object must use 16 KiB ELF segment alignment on arm64.
+    set_target_properties(shadowhook PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        POSITION_INDEPENDENT_CODE ON
+    )
     target_compile_options(shadowhook PRIVATE
+        -Os
+        -ffunction-sections
+        -fdata-sections
         -Wno-unused-parameter
         -Wno-unused-but-set-variable
         -Wno-unused-variable
         -Wno-unused-function
     )
+    target_link_options(shadowhook INTERFACE -Wl,--gc-sections)
+    if (ANDROID_ABI STREQUAL "arm64-v8a")
+        target_link_options(shadowhook INTERFACE -Wl,-z,max-page-size=16384)
+    endif ()
 endif ()
 
 set(YUKIPLT_LIBRARY_TYPE STATIC CACHE STRING "" FORCE)
