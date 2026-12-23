@@ -167,9 +167,13 @@ object ConfigCache {
         if (uninstalled) null
         else
             runCatching {
+                  // User 0 may be headless and hold no apps. Resolve the first installed user.
+                  val users = userManager?.getRealUsers()?.map { it.id }?.sorted() ?: listOf(0)
                   val info =
-                      packageManager?.getPackageInfoCompat(
-                          BuildConfig.DEFAULT_MANAGER_PACKAGE_NAME, 0, 0)
+                      users.firstNotNullOfOrNull { userId ->
+                        packageManager?.getPackageInfoCompat(
+                            BuildConfig.DEFAULT_MANAGER_PACKAGE_NAME, 0, userId)
+                      }
                   val uid = info?.applicationInfo?.uid
                   val installedApkPath = info?.applicationInfo?.sourceDir
                   if (uid == null || installedApkPath == null) {
@@ -210,8 +214,13 @@ object ConfigCache {
   }
 
   fun isManager(uid: Int): Boolean {
-    if (!ensureCacheReady()) return uid == BuildConfig.MANAGER_INJECTED_UID
-    return uid == state.managerUid || uid == BuildConfig.MANAGER_INJECTED_UID
+    if (!ensureCacheReady()) {
+      return uid % PER_USER_RANGE == BuildConfig.MANAGER_INJECTED_UID
+    }
+    val appId = uid % PER_USER_RANGE
+    val managerUid = state.managerUid
+    return (managerUid >= 0 && appId == managerUid % PER_USER_RANGE) ||
+        appId == BuildConfig.MANAGER_INJECTED_UID
   }
 
   fun requestCacheUpdate() {
