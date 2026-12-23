@@ -15,6 +15,9 @@ import org.aevix.impl.core.AevixServiceClient
 /** Main entry point for the Java-side loader, invoked via JNI from the Aevix Zygisk module. */
 object Main {
 
+    /** UserHandle.PER_USER_RANGE: uid = userId * range + appId. */
+    private const val PER_USER_RANGE = 100000
+
     /**
      * Shared initialization logic for both System Server and Application processes.
      *
@@ -108,7 +111,8 @@ object Main {
 
         // Check if this process is the designated Aevix Manager.
         if (niceName == BuildConfig.ManagerPackageName) {
-            ParasiticManagerHooker.isParasitic = Process.myUid() == BuildConfig.HostPackageUid
+            ParasiticManagerHooker.isParasitic =
+                Process.myUid() % PER_USER_RANGE == BuildConfig.HostPackageUid
             val type = if (ParasiticManagerHooker.isParasitic) "parasitic" else "user-installed"
             val started =
                 runCatching { ParasiticManagerHooker.start() }
