@@ -440,9 +440,9 @@ object AevixService : IAevixDaemon.Stub() {
     // Special handling if the app being changed is the Aevix Manager itself.
     val isRemovedAction =
         action == Intent.ACTION_PACKAGE_FULLY_REMOVED || action == Intent.ACTION_UID_REMOVED
-    if (moduleName == BuildConfig.DEFAULT_MANAGER_PACKAGE_NAME && userId == 0) {
+    if (moduleName == BuildConfig.DEFAULT_MANAGER_PACKAGE_NAME) {
       Log.d(TAG, "Manager updated")
-      ConfigCache.updateManager(isRemovedAction)
+      ConfigCache.updateManager(isRemovedAction && isRemovedForAllUsers)
     }
 
     // Notify the manager (foreground) that a package state changed so it can refresh its view.
