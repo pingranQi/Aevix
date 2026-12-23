@@ -170,6 +170,12 @@ fun IPackageManager.getPackageInfoWithComponents(
 
 /** Extracts all unique process names associated with a package's components. */
 fun PackageInfo.fetchProcesses(): Set<String> {
+  // Null component arrays mean enumeration failed (commonly Binder's 1 MiB transaction limit),
+  // not that the package has no process. Keep its declared/default application process visible.
+  if (activities == null && receivers == null && providers == null && services == null) {
+    return setOf(applicationInfo?.processName ?: packageName)
+  }
+
   val processNames = mutableSetOf<String>()
   // Keep the package's base process in the scope map as the parent of isolated services.
   applicationInfo?.processName?.let(processNames::add)
@@ -318,7 +324,7 @@ fun IPackageManager.getInstalledPackagesFromAllUsers(
           getPackageInfoWithComponents(
                   pkg.packageName, MATCH_ALL_FLAGS, info.uid / PER_USER_RANGE)
               ?.fetchProcesses()
-              ?.isNotEmpty() == true
+              ?.isNotEmpty() ?: true
         }
         .collect(Collectors.toList())
   }
