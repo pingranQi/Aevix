@@ -210,7 +210,7 @@ object ManagerService : IManagerService.Stub() {
           managerIntents[userId] = Intent(intent)
         }
         .onFailure { Log.e(TAG, "Failed to build manager intent for user $userId", it) }
-    return managerIntents[userId]?.let(::Intent)
+    return managerIntents[userId]?.let { Intent(it) }
   }
 
   fun openManager(withData: Uri?) {
