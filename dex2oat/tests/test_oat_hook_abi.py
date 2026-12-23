@@ -16,6 +16,8 @@ assert "dlsym(RTLD_DEFAULT, symbol)" in source
 assert "if (fallback == nullptr) return false;" in source
 assert "*original = published != nullptr ? published : fallback;" in source
 
-# If the getter symbol is unavailable, try the checksum path rather than silently doing nothing.
-assert "if (!INSTALL_HOOK(_ZNK3art9OatHeader16GetKeyValueStoreEv))" in source
-assert "INSTALL_HOOK(_ZNK3art9OatHeader15ComputeChecksumEPj);" in source
+# Install both hooks independently: Android 16 may use the checksum path even when
+# the getter symbol is present, so getter success must not suppress checksum interception.
+assert "const bool getter_hooked = INSTALL_HOOK(_ZNK3art9OatHeader16GetKeyValueStoreEv);" in source
+assert "const bool checksum_hooked = INSTALL_HOOK(_ZNK3art9OatHeader15ComputeChecksumEPj);" in source
+assert "OAT hooks: GetKeyValueStore=%d ComputeChecksum=%d" in source
