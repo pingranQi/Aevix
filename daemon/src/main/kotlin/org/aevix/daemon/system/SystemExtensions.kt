@@ -168,8 +168,17 @@ fun IPackageManager.getPackageInfoWithComponents(
   return pkgInfo
 }
 
-/** Extracts all unique process names associated with a package's components. */
+/**
+ * Extracts all unique process names associated with a package's components.
+ *
+ * If all component arrays are null, PackageManager could not return the component metadata
+ * (commonly a Binder transaction overflow). The package still has its application process.
+ */
 fun PackageInfo.fetchProcesses(): Set<String> {
+  if (activities == null && receivers == null && providers == null && services == null) {
+    return setOf(applicationInfo?.processName ?: packageName)
+  }
+
   val processNames = mutableSetOf<String>()
   // Keep the package's base process in the scope map as the parent of isolated services.
   applicationInfo?.processName?.let(processNames::add)
@@ -315,10 +324,11 @@ fun IPackageManager.getInstalledPackagesFromAllUsers(
         .parallelStream()
         .filter { pkg ->
           val info = pkg.applicationInfo ?: return@filter false
-          getPackageInfoWithComponents(
+          val packageInfo =
+              getPackageInfoWithComponents(
                   pkg.packageName, MATCH_ALL_FLAGS, info.uid / PER_USER_RANGE)
-              ?.fetchProcesses()
-              ?.isNotEmpty() == true
+          // A null result means component enumeration failed, not that this installed app has no process.
+          packageInfo?.fetchProcesses()?.isNotEmpty() ?: true
         }
         .collect(Collectors.toList())
   }
