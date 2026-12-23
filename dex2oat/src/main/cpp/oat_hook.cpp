@@ -330,7 +330,7 @@ __attribute__((constructor)) static void initialize() {
         return;
     }
 
-    const yukiplt::NamedImage& image = images.value().front();
+    const yukiplt::NamedImage& image = images.value()[0];
     LOGD("Found target: %s", image.path.empty() ? "(main executable)" : image.path.c_str());
 
     if (g_binary_path.empty()) {
