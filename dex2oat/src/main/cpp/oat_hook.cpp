@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <string>
 #include <string_view>
@@ -123,8 +124,8 @@ uint8_t* FindKeyValueStore(void* header) {
 
         const char* const store = reinterpret_cast<const char*>(
             base + offset + sizeof(uint32_t));
-        if (store[size - 1] != '\\0') continue;
-        const void* const key_end = std::memchr(store, '\\0', std::min<size_t>(size, 64));
+        if (store[size - 1] != '\0') continue;
+        const void* const key_end = std::memchr(store, '\0', std::min<size_t>(size, 64));
         if (key_end == nullptr) continue;
 
         const std::string_view first_key(
