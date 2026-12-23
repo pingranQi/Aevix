@@ -254,7 +254,7 @@ void AevixModule::preAppSpecialize(zygisk::AppSpecializeArgs *args) {
     // --- Manager App Special Handling ---
     // We identify our manager app by a special UID and
     // grant it internet permissions by adding it to the INET group.
-    if (args->uid == kHostPackageUid) {
+    if (args->uid % PER_USER_RANGE == kHostPackageUid) {
         lsplant::JUTFString nice_name_str(env_, args->nice_name);
         if (nice_name_str.get() == std::string(kManagerPackageName)) {
             LOGI("Manager app detected. Granting internet permissions.");
