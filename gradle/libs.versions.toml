@@ -1,5 +1,5 @@
 [versions]
-agp = "9.5.3"
+agp = "9.6.0"
 kotlin = "2.5.0"
 okhttp = "5.5.1"
 ktfmt = "0.29.0"
@@ -7,7 +7,6 @@ xz = "1.13"
 coroutines = "1.11.0"
 lifecycle = "2.11.1"
 coil = "3.7.0"
-m3 = "1.5.0"
 nav3 = "1.2.2"
 navigationevent = "1.2.0"
 # Governs every androidx.compose.* artifact below; none of them pin a version.
@@ -35,15 +34,14 @@ androidx-core-splashscreen = { group = "androidx.core", name = "core-splashscree
 # Needed to make the in-app browser honour the app's own light/dark choice.
 androidx-webkit = { group = "androidx.webkit", name = "webkit", version = "1.18.0" }
 
-# Compose artifacts without an explicit version are managed by the BOM.
-# Material 3 is pinned separately above; keep the remaining aliases versionless.
+# Compose artifacts are all managed by the BOM; do not pin them individually.
 androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "compose-bom" }
 androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
 androidx-compose-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
 androidx-compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
 androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
-androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3", version.ref = "m3" }
-androidx-compose-material3-adaptive-navigation-suite = { group = "androidx.compose.material3", name = "material3-adaptive-navigation-suite", version.ref = "m3" }
+androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
+androidx-compose-material3-adaptive-navigation-suite = { group = "androidx.compose.material3", name = "material3-adaptive-navigation-suite" }
 androidx-compose-material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended" }
 
 # Navigation 3. Stable since Nov 2025; the back stack is a plain observable list
