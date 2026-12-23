@@ -307,7 +307,7 @@ object AevixService : IAevixDaemon.Stub() {
     val appInfo =
         moduleName?.let {
           packageManager
-              ?.getPackageInfoCompat(it, MATCH_ALL_FLAGS or PackageManager.GET_META_DATA, 0)
+              ?.getPackageInfoCompat(it, MATCH_ALL_FLAGS or PackageManager.GET_META_DATA, userId)
               ?.applicationInfo
         }
     var isXposedModule =
@@ -440,9 +440,9 @@ object AevixService : IAevixDaemon.Stub() {
     // Special handling if the app being changed is the Aevix Manager itself.
     val isRemovedAction =
         action == Intent.ACTION_PACKAGE_FULLY_REMOVED || action == Intent.ACTION_UID_REMOVED
-    if (moduleName == BuildConfig.DEFAULT_MANAGER_PACKAGE_NAME && userId == 0) {
-      Log.d(TAG, "Manager updated")
-      ConfigCache.updateManager(isRemovedAction)
+    if (moduleName == BuildConfig.DEFAULT_MANAGER_PACKAGE_NAME) {
+      Log.d(TAG, "Manager updated for user $userId")
+      ConfigCache.updateManager(isRemovedAction && isRemovedForAllUsers)
     }
 
     // Notify the manager (foreground) that a package state changed so it can refresh its view.

@@ -167,9 +167,13 @@ object ConfigCache {
         if (uninstalled) null
         else
             runCatching {
+                  // Prefer a user that actually holds the manager; user 0 may be headless.
+                  val users = userManager?.getRealUsers()?.map { it.id }?.sorted() ?: listOf(0)
                   val info =
-                      packageManager?.getPackageInfoCompat(
-                          BuildConfig.DEFAULT_MANAGER_PACKAGE_NAME, 0, 0)
+                      users.firstNotNullOfOrNull {
+                        packageManager?.getPackageInfoCompat(
+                            BuildConfig.DEFAULT_MANAGER_PACKAGE_NAME, 0, it)
+                      }
                   val uid = info?.applicationInfo?.uid
                   val installedApkPath = info?.applicationInfo?.sourceDir
                   if (uid == null || installedApkPath == null) {
@@ -209,9 +213,13 @@ object ConfigCache {
         .onFailure { Log.e(TAG, "Failed to create misc directory", it) }
   }
 
+  /** Manager identity is an appId and is stable across Android users. */
   fun isManager(uid: Int): Boolean {
-    if (!ensureCacheReady()) return uid == BuildConfig.MANAGER_INJECTED_UID
-    return uid == state.managerUid || uid == BuildConfig.MANAGER_INJECTED_UID
+    val appId = uid % PER_USER_RANGE
+    if (!ensureCacheReady()) return appId == BuildConfig.MANAGER_INJECTED_UID
+    val managerUid = state.managerUid
+    return (managerUid >= 0 && appId == managerUid % PER_USER_RANGE) ||
+        appId == BuildConfig.MANAGER_INJECTED_UID
   }
 
   fun requestCacheUpdate() {
@@ -374,7 +382,10 @@ object ConfigCache {
           // Installed, enabled, and not loadable. Deleting the row here would silently un-enable a
           // module the user did enable, and they would find the switch off with no reason given.
           // The configuration stands; what could not be done is recorded and reported instead.
-          Log.w(TAG, "Failed to find path of $pkgName")
+          Log.w(
+              TAG,
+              "Failed to find path of $pkgName: no assets/xposed_init or " +
+                  "META-INF/xposed/java_init.list entry found in ${appInfo.sourceDir}")
           unloadable[pkgName] = IManagerService.MODULE_LOAD_NO_APK
           return@forEach
         }
