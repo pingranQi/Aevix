@@ -122,8 +122,8 @@ uint8_t* FindKeyValueStore(void* header) {
         std::memcpy(&size, base + off, sizeof(size));
         if (size < 16 || size > (1u << 20)) continue;
         const char* store = reinterpret_cast<const char*>(base + off + sizeof(uint32_t));
-        if (store[size - 1] != '\\0') continue;
-        const void* nul = std::memchr(store, '\\0', std::min<size_t>(size, 64));
+        if (store[size - 1] != '\0') continue;
+        const void* nul = std::memchr(store, '\0', std::min<size_t>(size, 64));
         if (!nul) continue;
         const std::string_view first_key(
             store, static_cast<const char*>(nul) - store);
