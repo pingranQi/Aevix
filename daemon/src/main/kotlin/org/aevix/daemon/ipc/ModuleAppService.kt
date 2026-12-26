@@ -111,12 +111,11 @@ class ModuleAppService(private val loadedModule: LoadedModule) : IXposedService.
     private val deliveryLock = Any()
 
     /**
-     * One service per package, for the generation of that package the daemon currently holds.
+     * One service per exact module generation, keyed by identity and pruned after each cache swap.
      *
-     * Keyed by package name rather than by [LoadedModule]: the value holds its module, so a weak
-     * key never cleared and every generation that ever reached [serviceFor] stayed alive here --
-     * together with the `SharedMemory` behind each of its preloaded DEX files. [forgetReplacedModules]
-     * drops a package's entry when a new generation replaces it.
+     * The service holds its LoadedModule strongly, so a WeakHashMap cannot release the key.
+     * Retaining only the generations published by ConfigCache releases replaced APK DEX memory
+     * while callers that already hold an old Binder can finish using that generation.
      */
     private val serviceMap = IdentityHashMap<LoadedModule, ModuleAppService>()
 
