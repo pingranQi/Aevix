@@ -107,7 +107,7 @@ struct LoadFrame {
 
     static bool Contains(void *handle, NativeOnModuleLoaded callback = nullptr) {
         for (auto frame = current; frame; frame = frame->previous) {
-            if (frame->handle == handle && frame->callback == callback) return true;
+            if (frame->handle == handle && (callback == nullptr || frame->callback == callback)) return true;
         }
         return false;
     }
