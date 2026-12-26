@@ -28,6 +28,7 @@ assert "yukiplt_c_error_name(error.code)" in source
 
 # Re-entrant dlopen must suppress native_init for any active frame of the same handle.
 assert "LoadFrame::Contains(handle)" in source
+assert "if (reentered) return handle;" in source
 assert "(callback == nullptr || frame->callback == callback)" in source
 assert "LoadFrame frame(handle, callback)" in source
 
