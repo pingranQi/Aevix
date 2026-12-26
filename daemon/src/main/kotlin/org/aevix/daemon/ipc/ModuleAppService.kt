@@ -14,6 +14,8 @@ import io.github.libxposed.service.IHotReloadCallback
 import io.github.libxposed.service.IXposedScopeCallback
 import io.github.libxposed.service.IXposedService
 import java.io.Serializable
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -116,18 +118,30 @@ class ModuleAppService(private val loadedModule: LoadedModule) : IXposedService.
      * together with the `SharedMemory` behind each of its preloaded DEX files. [forgetReplacedModules]
      * drops a package's entry when a new generation replaces it.
      */
-    private val serviceMap = ConcurrentHashMap<String, ModuleAppService>()
+    private val serviceMap = IdentityHashMap<LoadedModule, ModuleAppService>()
 
+    /**
+     * Returns the service for a generation still published by ConfigCache.
+     *
+     * A caller may still hold a generation superseded by a concurrent cache swap. Such a
+     * generation remains usable by that caller, but must not be reinserted into the daemon cache
+     * after retainGenerations() has pruned it.
+     */
     private fun serviceFor(module: LoadedModule): ModuleAppService =
-        serviceMap.compute(module.packageName) { _, current ->
-          current?.takeIf { it.loadedModule === module } ?: ModuleAppService(module)
-        }!!
+        synchronized(serviceMap) {
+          serviceMap[module]
+              ?: ModuleAppService(module).also {
+                if (ConfigCache.state.modules[module.packageName] === module) {
+                  serviceMap[module] = it
+                }
+              }
+        }
 
-    /** Drops the service of every package whose current generation is not [modules]' entry. */
-    fun forgetReplacedModules(modules: Map<String, LoadedModule>) {
-      serviceMap.entries.removeIf { (packageName, service) ->
-        modules[packageName] !== service.loadedModule
-      }
+    /** Drops every service whose exact module generation is no longer published. */
+    fun retainGenerations(live: Collection<LoadedModule>) {
+      val keep = Collections.newSetFromMap(IdentityHashMap<LoadedModule, Boolean>())
+      keep.addAll(live)
+      synchronized(serviceMap) { serviceMap.keys.retainAll(keep) }
     }
 
     /**
