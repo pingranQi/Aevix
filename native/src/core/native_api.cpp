@@ -267,11 +267,12 @@ inline static auto do_dlopen_hook =
 
     const bool reentered = LoadFrame::Contains(handle);
     LoadFrame load_frame(handle);
+    // A nested dlopen of the same handle must not replay any module callback.
+    if (reentered) return handle;
 
     std::unique_lock lock(g_module_registry_mutex);
     NativeOnModuleLoaded new_callback = nullptr;
-    if (!reentered &&
-        std::any_of(g_module_native_libs.begin(), g_module_native_libs.end(),
+    if (std::any_of(g_module_native_libs.begin(), g_module_native_libs.end(),
                     [&](std::string_view module_lib) { return HasEnding(lib_name, module_lib); })) {
         lock.unlock();
         LOGI("Detected registered native module being loaded: '{}'", lib_name.c_str());
