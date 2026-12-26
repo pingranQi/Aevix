@@ -39,6 +39,9 @@ object GrapheneDclHooker {
             "android.ext.settings.app.AswRestrictMemoryDynCodeLoading",
             "android.ext.settings.app.AswRestrictStorageDynCodeLoading",
             "android.ext.settings.app.AswRestrictWebViewDynCodeLoading",
+            // DENY_PROCESS_PTRACE remains armed for system apps unless this verdict is also cleared.
+            // The parasitic manager host is injected through ptrace, so exempt it at the same source.
+            "android.ext.settings.app.AswDenyNativeDebug",
         )
 
     @JvmStatic
