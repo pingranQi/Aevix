@@ -587,7 +587,7 @@ object ConfigCache {
               Log.e(TAG, "Failed to retire hot-reload targets for $packageName", it)
             }
       }
-      runCatching { ModuleAppService.forgetReplacedModules(newModules) }
+      runCatching { ModuleAppService.retainGenerations(newModules.values) }
           .onFailure { Log.e(TAG, "Failed to retire replaced module services", it) }
       runCatching { FrameworkService.backfillLoadedVersions() }
           .onFailure { Log.e(TAG, "Failed to backfill loaded module versions", it) }
