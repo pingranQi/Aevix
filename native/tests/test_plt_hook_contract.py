@@ -26,6 +26,11 @@ assert "owner->handle.token != 0" in source
 assert "if (owner->handle.token == 0)" in source
 assert "yukiplt_c_error_name(error.code)" in source
 
+# Re-entrant dlopen must suppress native_init for any active frame of the same handle.
+assert "LoadFrame::Contains(handle)" in source
+assert "(callback == nullptr || frame->callback == callback)" in source
+assert "LoadFrame frame(handle, callback)" in source
+
 # Build one static YukiPLT copy into the framework native library.
 assert "add_subdirectory(yukiplt)" in external
 assert "set(YUKIPLT_LIBRARY_TYPE STATIC" in external
