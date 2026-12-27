@@ -118,10 +118,6 @@ object Dex2OatServer {
   }
 
   init {
-    // A restarted daemon may find its predecessor's wrappers still mounted in init's namespace.
-    // Remove those layers before opening compiler paths, or the wrapper itself becomes the stock FD.
-    unmountStaleWrappers()
-
     if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
       // Android 10: ART still lives in the runtime APEX.
       checkAndAddDex2Oat("/apex/com.android.runtime/bin/dex2oat")
@@ -138,57 +134,6 @@ object Dex2OatServer {
 
     openDex2oat(4, "/data/adb/modules/zygisk_vector/bin/liboat_hook32.so")
     openDex2oat(5, "/data/adb/modules/zygisk_vector/bin/liboat_hook64.so")
-  }
-
-  private fun compilerPaths(): List<String> =
-      if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
-        listOf("dex2oat", "dex2oatd", "dex2oat64", "dex2oatd64").map {
-          "/apex/com.android.runtime/bin/$it"
-        }
-      } else {
-        listOf("dex2oat32", "dex2oatd32", "dex2oat64", "dex2oatd64").map {
-          "/apex/com.android.art/bin/$it"
-        }
-      }
-
-  /** True when [path] currently resolves to one of this module's wrapper inodes. */
-  private fun isWrapper(path: String): Boolean =
-      runCatching {
-            val target = Os.stat(path)
-            listOf(WRAPPER32, WRAPPER64).any { wrapper ->
-              runCatching {
-                    val candidate = Os.stat(wrapper)
-                    candidate.st_dev == target.st_dev && candidate.st_ino == target.st_ino
-                  }
-                  .getOrDefault(false)
-            }
-          }
-          .getOrDefault(false)
-
-  private fun unmountStaleWrappers() {
-    // Remove one mount layer per pass; a previous daemon may have stacked mounts on the same path.
-    repeat(4) {
-      val targets = compilerPaths().map { path -> path.takeIf(::isWrapper) }
-      if (targets.none { it != null }) return
-      Log.w(TAG, "Removing stale dex2oat wrapper mounts: ${targets.filterNotNull()}")
-      val removed =
-          doMountNative(
-              false,
-              targets.getOrNull(0),
-              targets.getOrNull(1),
-              targets.getOrNull(2),
-              targets.getOrNull(3))
-      if (!removed) {
-        compilerOpenFailed = true
-        Log.e(TAG, "Could not remove stale dex2oat wrapper mounts")
-        return
-      }
-    }
-    val remaining = compilerPaths().filter(::isWrapper)
-    if (remaining.isNotEmpty()) {
-      compilerOpenFailed = true
-      Log.e(TAG, "Stale dex2oat wrapper mounts remain after bounded cleanup: $remaining")
-    }
   }
 
   private fun hasSePolicyErrors(): Boolean {
