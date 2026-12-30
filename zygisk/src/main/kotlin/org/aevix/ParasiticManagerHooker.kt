@@ -499,9 +499,8 @@ object ParasiticManagerHooker {
                     managerFd = pfd.detachFd()
                     hookForManager(managerService)
                 } else {
-                    XposedHelpers.findAndHookMethod(
-                        LoadedApk::class.java,
-                        "getClassLoader",
+                    var classLoaderUnhook: XC_MethodHook.Unhook? = null
+                    val classLoaderHook =
                         object : XC_MethodHook() {
                             override fun afterHookedMethod(param: MethodHookParam<*>) {
                                 val mAppInfo =
@@ -512,10 +511,16 @@ object ParasiticManagerHooker {
                                 if (mAppInfo.packageName == BuildConfig.ManagerPackageName) {
                                     val classLoader = param.result as ClassLoader
                                     sendBinderToManager(classLoader, managerService.asBinder())
+                                    classLoaderUnhook!!.unhook() // Only need to inject once
                                 }
                             }
-                        },
-                    )
+                        }
+                    classLoaderUnhook =
+                        XposedHelpers.findAndHookMethod(
+                            LoadedApk::class.java,
+                            "getClassLoader",
+                            classLoaderHook,
+                        )
                 }
                 Utils.logD("Aevix manager injected successfully into process.")
                 true
