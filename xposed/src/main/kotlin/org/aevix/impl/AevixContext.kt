@@ -216,9 +216,12 @@ class AevixContext(
      * them in the module log regardless of the custom tag supplied by the module.
      */
     override fun log(priority: Int, tag: String?, msg: String, tr: Throwable?) {
-        val source = listOfNotNull(packageName.ifEmpty { null }, tag).joinToString("/")
+        // Route through the stable framework tag; the daemon only forwards whitelisted tags
+        // to the module log. Preserve a module's custom tag in the message instead.
+        val callerTag = tag?.trim()?.takeIf { it.isNotEmpty() && it != TAG }
         val fullMsg = buildString {
-            if (source.isNotEmpty()) append(source).append(": ")
+            if (packageName.isNotEmpty()) append(packageName).append(": ")
+            if (callerTag != null) append('[').append(callerTag).append("] ")
             append(msg)
             if (tr != null) {
                 append("\n").append(Log.getStackTraceString(tr))
